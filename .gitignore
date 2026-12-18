@@ -1,0 +1,16 @@
+# RStudio and R session files
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+
+# Knitting by-products
+*.html
+*_cache/
+analysis/*.pdf
+analysis/*.tex
+analysis/*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db
