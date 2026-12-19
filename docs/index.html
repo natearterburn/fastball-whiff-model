@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fastball Whiff Calculator</title>
+<meta name="description" content="Predict a four-seam fastball's whiff rate from its velocity, ride, arm angle, extension and location, using a regression model fit on 2025 MLB Statcast data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #F6F3EC; --card: #FCFAF5; --ink: #1F2A44; --muted: #4A5568;
+  --navy: #14213D; --accent: #B3261E; --line: #DDD6C8; --track: #E6E0D3;
+  --good: #1F6F43;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #10182B; --card: #17223A; --ink: #E8ECF3; --muted: #A9B4C7;
+    --navy: #E8ECF3; --accent: #F08A7E; --line: #2A3753; --track: #2A3753;
+    --good: #7FD3A2;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #10182B; --card: #17223A; --ink: #E8ECF3; --muted: #A9B4C7;
+  --navy: #E8ECF3; --accent: #F08A7E; --line: #2A3753; --track: #2A3753;
+  --good: #7FD3A2;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: 'Public Sans', Arial, sans-serif; font-size: 16px; line-height: 1.5;
+}
+.wrap { max-width: 1040px; margin: 0 auto; padding: 40px 16px 56px; }
+h1, h2 { font-family: 'Oswald', 'Arial Narrow', Arial, sans-serif; font-weight: 600; color: var(--navy); margin: 0; line-height: 1.1; }
+h1 { font-size: clamp(32px, 6vw, 48px); }
+h2 { font-size: 22px; margin-bottom: 12px; }
+.eyebrow { font-size: 13px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
+.lead { color: var(--muted); max-width: 680px; margin: 12px 0 28px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--accent); padding: 24px; }
+.field { margin-bottom: 20px; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+label { font-weight: 600; }
+.value { font-variant-numeric: tabular-nums; font-weight: 700; }
+.hint { font-size: 13px; color: var(--muted); }
+input[type=range] { width: 100%; margin: 8px 0 2px; accent-color: var(--accent); }
+.hand { display: flex; gap: 8px; margin-top: 8px; }
+.hand button, .btn {
+  font: inherit; font-weight: 600; padding: 8px 16px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); cursor: pointer;
+}
+.hand button[aria-pressed="true"] { background: var(--navy); color: var(--bg); border-color: var(--navy); }
+.btn:hover, .hand button:hover { border-color: var(--accent); }
+.loader { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; }
+.loader input {
+  flex: 1 1 220px; min-width: 0; font: inherit; padding: 8px 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+}
+.big { font-family: 'Oswald', 'Arial Narrow', Arial, sans-serif; font-size: 84px; font-weight: 600; line-height: 1; color: var(--navy); font-variant-numeric: tabular-nums; }
+.big small { font-size: 32px; }
+.sub { color: var(--muted); margin-top: 6px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0 8px; }
+.stat { border-top: 1px solid var(--line); padding-top: 8px; }
+.stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--muted); }
+.contrib { margin-top: 24px; }
+.crow { display: grid; grid-template-columns: 120px 1fr 64px; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }
+.cbar { position: relative; height: 14px; background: var(--track); }
+.cbar .mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
+.cbar .fill { position: absolute; top: 0; bottom: 0; }
+.fill.pos { background: var(--navy); left: 50%; }
+.fill.neg { background: var(--accent); right: 50%; }
+.cnum { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 4px; }
+th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.section { margin-top: 24px; }
+.notes { margin-top: 32px; color: var(--muted); font-size: 14px; max-width: 760px; }
+.notes a, .lead a { color: var(--accent); }
+.loaded { font-size: 14px; color: var(--good); min-height: 21px; margin: -14px 0 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">MLB Statcast · four-seam fastballs</p>
+  <h1>Fastball Whiff Calculator</h1>
+  <p class="lead">Set a four-seam fastball’s traits and see the season whiff rate a regression model fit on 2025 MLB data predicts for it. Part of <a href="https://github.com/natearterburn/fastball-whiff-model">this project</a>.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>The fastball</h2>
+      <div class="loader">
+        <input id="search" list="pitcher-list" placeholder="Load a real pitcher, e.g. Skenes" aria-label="Search for a pitcher-season to load">
+        <datalist id="pitcher-list"></datalist>
+        <button class="btn" id="reset" type="button">League average</button>
+      </div>
+      <p class="loaded" id="loaded" aria-live="polite"></p>
+
+      <div class="field">
+        <div class="field-head"><label for="v">Velocity</label><span class="value" id="v-out"></span></div>
+        <input type="range" id="v" min="88" max="101.5" step="0.1">
+        <div class="hint">Average four-seam speed (mph)</div>
+      </div>
+      <div class="field">
+        <div class="field-head"><label for="i">Ride (induced vertical break)</label><span class="value" id="i-out"></span></div>
+        <input type="range" id="i" min="8.5" max="21.5" step="0.1">
+        <div class="hint">Inches the pitch drops less than gravity alone would make it</div>
+      </div>
+      <div class="field">
+        <div class="field-head"><label for="a">Arm angle</label><span class="value" id="a-out"></span></div>
+        <input type="range" id="a" min="8" max="70" step="0.5">
+        <div class="hint">0° is sidearm, 90° is straight over the top</div>
+      </div>
+      <div class="field">
+        <div class="field-head"><label for="e">Extension</label><span class="value" id="e-out"></span></div>
+        <input type="range" id="e" min="5.4" max="7.6" step="0.01">
+        <div class="hint">How far in front of the rubber the ball is released (ft)</div>
+      </div>
+      <div class="field">
+        <div class="field-head"><label for="z">Average pitch height</label><span class="value" id="z-out"></span></div>
+        <input type="range" id="z" min="0.43" max="0.98" step="0.005">
+        <div class="hint">Where it crosses, in the batter’s zone: 0 = bottom, 1 = top</div>
+      </div>
+      <div class="field" style="margin-bottom:0">
+        <label id="hand-label">Throwing hand</label>
+        <div class="hand" role="group" aria-labelledby="hand-label">
+          <button type="button" data-hand="R" aria-pressed="true">Right</button>
+          <button type="button" data-hand="L" aria-pressed="false">Left</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Predicted whiff rate</h2>
+        <div class="big" id="pred" aria-live="polite"></div>
+        <p class="sub" id="pred-sub"></p>
+        <div class="stats">
+          <div class="stat"><b id="pct"></b><span>percentile among 413 pitcher-seasons</span></div>
+          <div class="stat"><b id="diff"></b><span>vs. league average (21.4%)</span></div>
+          <div class="stat"><b>±4.5 pts</b><span>typical miss on a new season</span></div>
+        </div>
+
+        <div class="contrib">
+          <h2>What’s driving it</h2>
+          <p class="hint" style="margin:-6px 0 10px">Whiff points each trait adds or takes away compared with an average right-hander’s fastball</p>
+          <div id="contrib"></div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <h2>Most similar real fastballs</h2>
+        <p class="hint" style="margin:-6px 0 6px">Same throwing hand, closest on all five traits (2025–2026)</p>
+        <table>
+          <thead><tr><th>Pitcher</th><th class="num">Velo</th><th class="num">Ride</th><th class="num">Arm</th><th class="num">Actual whiff</th></tr></thead>
+          <tbody id="similar"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <h2>About the model</h2>
+    <p>The model is a multiple linear regression of the square root of four-seam whiff rate (swings and misses ÷ swings), fit on 208 MLB pitchers in 2025 with at least 100 plate appearances ending on a four-seamer. It explains about 48% of the variation in 2025, and when applied to 2026 its predictions missed by about 4.5 percentage points on average. Sliders stop at the range of real pitchers in the data, so the model is never asked to extrapolate.</p>
+    <p>It describes what typically goes with more whiffs, not what would happen if one pitcher changed one trait. Command, pitch mix and deception aren’t in the model. Data: <a href="https://baseballsavant.mlb.com">Baseball Savant</a> (MLB Statcast). Built by Nate Arterburn.</p>
+  </div>
+</div>
+
+<script>
+// Coefficients from the Part 2 extended model (analysis/02_pitch_level_features.Rmd),
+// predicting sqrt(whiff %) from traits centered at their 2025 averages.
+const MODEL = {
+  intercept: 4.51440495256,
+  velo: 0.12065940404, ride: 0.07833417725, arm: -0.02881185106,
+  lefty: 0.24302653488, ext: 0.15606311892, height: 2.51441360609
+};
+const CENTER = { velo: 94.5875, ride: 16.0701923077, arm: 40.0245192308,
+                 ext: 6.5320898335, height: 0.6839195605 };
+const LEAGUE = { v: 94.7, i: 15.8, a: 39.3, e: 6.52, z: 0.708 };  // all 413 pitcher-seasons
+const SD = { v: 2.265, i: 2.260, a: 11.230, e: 0.393, z: 0.101 };
+const PITCHERS = [{"n":"Gausman, Kevin","y":2025,"h":"R","v":94.5,"i":16.8,"a":36.7,"e":6.65,"z":0.434,"w":16.9},{"n":"Parker, Mitchell","y":2025,"h":"L","v":93,"i":18,"a":60.9,"e":6.88,"z":0.648,"w":10.7},{"n":"Ray, Robbie","y":2025,"h":"L","v":93.6,"i":18.2,"a":45.7,"e":6.15,"z":0.817,"w":23.5},{"n":"Nelson, Ryne","y":2025,"h":"R","v":95.7,"i":19.2,"a":53.1,"e":6.9,"z":0.673,"w":19.1},{"n":"Peralta, Freddy","y":2025,"h":"R","v":94.8,"i":16.8,"a":38.3,"e":6.8,"z":0.718,"w":22.8},{"n":"Senzatela, Antonio","y":2025,"h":"R","v":95,"i":11.8,"a":42.9,"e":6.09,"z":0.642,"w":12.9},{"n":"Pivetta, Nick","y":2025,"h":"R","v":93.8,"i":19.8,"a":56.1,"e":6.87,"z":0.822,"w":25.3},{"n":"Ryan, Joe","y":2025,"h":"R","v":93.7,"i":13.7,"a":25.3,"e":6.8,"z":0.689,"w":26.8},{"n":"Gallen, Zac","y":2025,"h":"R","v":93.5,"i":17.2,"a":42.1,"e":6.56,"z":0.569,"w":12.9},{"n":"Pallante, Andre","y":2025,"h":"R","v":94.5,"i":9.9,"a":57.9,"e":6.51,"z":0.441,"w":14.1},{"n":"Castillo, Luis","y":2025,"h":"R","v":95,"i":12.4,"a":15.1,"e":5.39,"z":0.826,"w":26.5},{"n":"Abbott, Andrew","y":2025,"h":"L","v":92.8,"i":16.2,"a":47.5,"e":6.33,"z":0.615,"w":19.9},{"n":"Boyd, Matthew","y":2025,"h":"L","v":93.3,"i":12.9,"a":25.1,"e":6.39,"z":0.681,"w":15.6},{"n":"Rodriguez, Eduardo","y":2025,"h":"L","v":92,"i":14.9,"a":40.3,"e":6.31,"z":0.606,"w":22.1},{"n":"Flaherty, Jack","y":2025,"h":"R","v":92.9,"i":15.8,"a":27,"e":6.56,"z":0.458,"w":17},{"n":"Cease, Dylan","y":2025,"h":"R","v":97.1,"i":18.5,"a":51.3,"e":6.38,"z":0.772,"w":25.7},{"n":"deGrom, Jacob","y":2025,"h":"R","v":97.5,"i":16.5,"a":31.3,"e":6.73,"z":0.618,"w":21.5},{"n":"Gore, MacKenzie","y":2025,"h":"L","v":95.3,"i":17,"a":45,"e":6.87,"z":0.715,"w":20.7},{"n":"Giolito, Lucas","y":2025,"h":"R","v":93.3,"i":18.1,"a":52.1,"e":6.68,"z":0.668,"w":16},{"n":"Rodón, Carlos","y":2025,"h":"L","v":94.1,"i":17.6,"a":44.4,"e":6.11,"z":0.527,"w":21.5},{"n":"Woo, Bryan","y":2025,"h":"R","v":95.7,"i":14.9,"a":24.8,"e":6.48,"z":0.758,"w":28.7},{"n":"Pepiot, Ryan","y":2025,"h":"R","v":95.2,"i":19.1,"a":41.3,"e":6.75,"z":0.729,"w":25.4},{"n":"Skenes, Paul","y":2025,"h":"R","v":98.2,"i":11.6,"a":23.4,"e":6.71,"z":0.684,"w":29.6},{"n":"Warren, Will","y":2025,"h":"R","v":93.3,"i":15.4,"a":27.3,"e":6.81,"z":0.62,"w":23.2},{"n":"Strider, Spencer","y":2025,"h":"R","v":95.5,"i":16.4,"a":42.5,"e":6.95,"z":0.683,"w":15.3},{"n":"Smith, Shane","y":2025,"h":"R","v":95.7,"i":14.3,"a":33.7,"e":6.77,"z":0.64,"w":25.3},{"n":"Rea, Colin","y":2025,"h":"R","v":93.9,"i":14,"a":30.5,"e":6.68,"z":0.684,"w":17},{"n":"Verlander, Justin","y":2025,"h":"R","v":93.9,"i":18.6,"a":55.3,"e":6.01,"z":0.75,"w":18.8},{"n":"Paddack, Chris","y":2025,"h":"R","v":93.7,"i":18.1,"a":47.5,"e":7.01,"z":0.772,"w":18.5},{"n":"Springs, Jeffrey","y":2025,"h":"L","v":90.7,"i":16,"a":43.2,"e":6.47,"z":0.737,"w":15.4},{"n":"Falter, Bailey","y":2025,"h":"L","v":92.1,"i":18.5,"a":55.1,"e":7.25,"z":0.713,"w":15.8},{"n":"Leiter, Jack","y":2025,"h":"R","v":97.3,"i":17.4,"a":45.5,"e":6.93,"z":0.625,"w":22},{"n":"Burke, Sean","y":2025,"h":"R","v":94.4,"i":18.4,"a":42.3,"e":7.08,"z":0.757,"w":24.7},{"n":"Imanaga, Shota","y":2025,"h":"L","v":90.8,"i":18,"a":35.8,"e":6.19,"z":0.78,"w":15.9},{"n":"Baz, Shane","y":2025,"h":"R","v":97,"i":16.7,"a":36.7,"e":6.42,"z":0.778,"w":23.5},{"n":"Crochet, Garrett","y":2025,"h":"L","v":96.4,"i":16,"a":35,"e":6.76,"z":0.756,"w":30.5},{"n":"Sears, JP","y":2025,"h":"L","v":92.2,"i":14.1,"a":25.3,"e":6.4,"z":0.702,"w":20.3},{"n":"Irvin, Jake","y":2025,"h":"R","v":92.4,"i":14.7,"a":27.1,"e":7.13,"z":0.748,"w":17.5},{"n":"Williams, Gavin","y":2025,"h":"R","v":96.6,"i":15.2,"a":34.5,"e":6.93,"z":0.724,"w":23.4},{"n":"Freeland, Kyle","y":2025,"h":"L","v":91.6,"i":15.1,"a":28.3,"e":6.59,"z":0.511,"w":11.6},{"n":"Greene, Hunter","y":2025,"h":"R","v":99.5,"i":16.9,"a":35,"e":6.64,"z":0.649,"w":23},{"n":"Keller, Mitch","y":2025,"h":"R","v":94.1,"i":15.3,"a":37.9,"e":6.61,"z":0.668,"w":17.1},{"n":"Luzardo, Jesús","y":2025,"h":"L","v":96.5,"i":14.1,"a":32.5,"e":5.84,"z":0.725,"w":19.8},{"n":"Horton, Cade","y":2025,"h":"R","v":95.7,"i":14.5,"a":48.6,"e":6.19,"z":0.498,"w":14.7},{"n":"Lord, Brad","y":2025,"h":"R","v":94.8,"i":10.5,"a":19.5,"e":5.67,"z":0.673,"w":24.2},{"n":"Anderson, Tyler","y":2025,"h":"L","v":89.3,"i":19.5,"a":54.7,"e":6.05,"z":0.644,"w":15.5},{"n":"Brown, Ben","y":2025,"h":"R","v":95.8,"i":17,"a":45,"e":6.76,"z":0.685,"w":14.8},{"n":"Heaney, Andrew","y":2025,"h":"L","v":90.1,"i":12.7,"a":24.7,"e":6.36,"z":0.713,"w":17.4},{"n":"Ober, Bailey","y":2025,"h":"R","v":90.3,"i":16.8,"a":31.6,"e":7.32,"z":0.77,"w":18.3},{"n":"Márquez, Germán","y":2025,"h":"R","v":94.8,"i":14.1,"a":40.6,"e":5.55,"z":0.502,"w":9},{"n":"Kikuchi, Yusei","y":2025,"h":"L","v":94.8,"i":15.4,"a":36.5,"e":6.79,"z":0.599,"w":21.2},{"n":"Skubal, Tarik","y":2025,"h":"L","v":97.6,"i":17,"a":49.4,"e":6.47,"z":0.732,"w":28.7},{"n":"Bradley, Taj","y":2025,"h":"R","v":96.2,"i":18.5,"a":54,"e":6.37,"z":0.684,"w":19.3},{"n":"Woods Richardson, Simeon","y":2025,"h":"R","v":93.2,"i":18.4,"a":46,"e":6.7,"z":0.655,"w":21.8},{"n":"Brown, Hunter","y":2025,"h":"R","v":96.6,"i":17.3,"a":56.1,"e":6.7,"z":0.827,"w":29.8},{"n":"Pérez, Eury","y":2025,"h":"R","v":97.9,"i":17.7,"a":30.2,"e":6.46,"z":0.548,"w":21.5},{"n":"Rasmussen, Drew","y":2025,"h":"R","v":95.8,"i":17.3,"a":54.9,"e":6.61,"z":0.819,"w":23.2},{"n":"Cecconi, Slade","y":2025,"h":"R","v":94.3,"i":15.8,"a":39.7,"e":6.5,"z":0.674,"w":18.4},{"n":"Wheeler, Zack","y":2025,"h":"R","v":96.1,"i":14.7,"a":23.2,"e":7.28,"z":0.754,"w":30.5},{"n":"Dollander, Chase","y":2025,"h":"R","v":98,"i":12.4,"a":25.8,"e":6.1,"z":0.645,"w":19.9},{"n":"Mize, Casey","y":2025,"h":"R","v":94.6,"i":17.2,"a":44.9,"e":6.92,"z":0.699,"w":20.6},{"n":"Allen, Logan","y":2025,"h":"L","v":91.2,"i":16.4,"a":36.3,"e":6.32,"z":0.688,"w":21.9},{"n":"Lauer, Eric","y":2025,"h":"L","v":91.7,"i":15.9,"a":38.6,"e":6.13,"z":0.729,"w":20.6},{"n":"Smith, Cade","y":2025,"h":"R","v":96.4,"i":16.5,"a":37.5,"e":7.4,"z":0.786,"w":32.2},{"n":"Santillan, Tony","y":2025,"h":"R","v":96.3,"i":13.3,"a":26.2,"e":5.93,"z":0.762,"w":21.9},{"n":"Yamamoto, Yoshinobu","y":2025,"h":"R","v":95.4,"i":16,"a":42.9,"e":6.48,"z":0.511,"w":19.2},{"n":"Wentz, Joey","y":2025,"h":"L","v":93.4,"i":18,"a":49,"e":7.04,"z":0.682,"w":17.9},{"n":"Sale, Chris","y":2025,"h":"L","v":94.8,"i":9.3,"a":8.3,"e":6.7,"z":0.708,"w":21.1},{"n":"Gilbert, Logan","y":2025,"h":"R","v":95.4,"i":16.5,"a":40.7,"e":7.59,"z":0.584,"w":20.6},{"n":"Liberatore, Matthew","y":2025,"h":"L","v":93.9,"i":16.4,"a":47,"e":6.39,"z":0.711,"w":12.5},{"n":"Bibee, Tanner","y":2025,"h":"R","v":94.4,"i":14.7,"a":54.2,"e":6.65,"z":0.735,"w":13.2},{"n":"Gusto, Ryan","y":2025,"h":"R","v":94.1,"i":18.2,"a":43.7,"e":6.45,"z":0.828,"w":27.6},{"n":"Williams, Trevor","y":2025,"h":"R","v":87.7,"i":10.1,"a":16.4,"e":6.83,"z":0.555,"w":15.1},{"n":"Bubic, Kris","y":2025,"h":"L","v":92.1,"i":18.1,"a":37.7,"e":6.87,"z":0.682,"w":27.2},{"n":"Estrada, Jeremiah","y":2025,"h":"R","v":97.9,"i":19.6,"a":66.4,"e":6.82,"z":0.881,"w":29.1},{"n":"Wacha, Michael","y":2025,"h":"R","v":93.1,"i":18.1,"a":50.9,"e":6.71,"z":0.635,"w":17.1},{"n":"Mejia, Juan","y":2025,"h":"R","v":96.6,"i":12.3,"a":37.7,"e":6.15,"z":0.609,"w":28.6},{"n":"Povich, Cade","y":2025,"h":"L","v":92.2,"i":17.4,"a":41.4,"e":6.21,"z":0.682,"w":18.6},{"n":"Severino, Luis","y":2025,"h":"R","v":96.1,"i":16.3,"a":39.5,"e":6.25,"z":0.756,"w":21.9},{"n":"King, Bryan","y":2025,"h":"L","v":92,"i":14.3,"a":33.5,"e":6.53,"z":0.726,"w":24.1},{"n":"Francis, Bowden","y":2025,"h":"R","v":92.5,"i":18.3,"a":39.2,"e":6.83,"z":0.737,"w":15.1},{"n":"Cantillo, Joey","y":2025,"h":"L","v":91.7,"i":16.9,"a":53.3,"e":7.45,"z":0.482,"w":14.9},{"n":"Suarez, Robert","y":2025,"h":"R","v":98.6,"i":18.1,"a":44.5,"e":6.79,"z":0.679,"w":24},{"n":"Gordon, Tanner","y":2025,"h":"R","v":92.3,"i":14.4,"a":42.9,"e":6.2,"z":0.564,"w":14.1},{"n":"Junk, Janson","y":2025,"h":"R","v":93.6,"i":18.1,"a":52.7,"e":6.49,"z":0.641,"w":14.6},{"n":"Weaver, Luke","y":2025,"h":"R","v":95.1,"i":19,"a":47.2,"e":6.08,"z":0.622,"w":24.5},{"n":"Latz, Jacob","y":2025,"h":"L","v":94.2,"i":18.8,"a":48.9,"e":6.67,"z":0.748,"w":23.8},{"n":"Taillon, Jameson","y":2025,"h":"R","v":92.3,"i":18.2,"a":46.3,"e":6.79,"z":0.763,"w":17.9},{"n":"Pagán, Emilio","y":2025,"h":"R","v":95.8,"i":18.5,"a":42.5,"e":6.78,"z":0.724,"w":24.6},{"n":"Harris, Hogan","y":2025,"h":"L","v":93.5,"i":17.5,"a":54.5,"e":6.58,"z":0.598,"w":22.4},{"n":"Soroka, Michael","y":2025,"h":"R","v":93.6,"i":15.3,"a":32.9,"e":6.21,"z":0.671,"w":20.1},{"n":"Schlittler, Cam","y":2025,"h":"R","v":98,"i":16.3,"a":41.9,"e":6.35,"z":0.749,"w":27.9},{"n":"Kremer, Dean","y":2025,"h":"R","v":93.3,"i":18.1,"a":43.4,"e":6.1,"z":0.788,"w":15.9},{"n":"Mlodzinski, Carmen","y":2025,"h":"R","v":96.1,"i":11.7,"a":30.3,"e":6.38,"z":0.655,"w":17.9},{"n":"Martin, Davis","y":2025,"h":"R","v":94,"i":15,"a":38.2,"e":6.48,"z":0.707,"w":21.5},{"n":"Scherzer, Max","y":2025,"h":"R","v":93.6,"i":16.2,"a":33.2,"e":6.24,"z":0.626,"w":18.9},{"n":"Mikolas, Miles","y":2025,"h":"R","v":93,"i":14.9,"a":42.8,"e":6.21,"z":0.648,"w":18.3},{"n":"Manaea, Sean","y":2025,"h":"L","v":91.7,"i":10.9,"a":15.8,"e":6.95,"z":0.662,"w":23.2},{"n":"Burrows, Mike","y":2025,"h":"R","v":95.5,"i":16.9,"a":47.7,"e":6.51,"z":0.737,"w":16.8},{"n":"Gordon, Colton","y":2025,"h":"L","v":91.1,"i":16.3,"a":31.1,"e":6.83,"z":0.619,"w":15.7},{"n":"Littell, Zack","y":2025,"h":"R","v":92.1,"i":16.1,"a":39.4,"e":6.27,"z":0.816,"w":22.4},{"n":"Pomeranz, Drew","y":2025,"h":"L","v":92.7,"i":17.1,"a":39.2,"e":5.8,"z":0.725,"w":24.1},{"n":"Lodolo, Nick","y":2025,"h":"L","v":93.9,"i":9.1,"a":15.1,"e":6.3,"z":0.819,"w":24.9},{"n":"Pfaadt, Brandon","y":2025,"h":"R","v":93.6,"i":15.5,"a":26.9,"e":6.64,"z":0.704,"w":20.7},{"n":"Miller, Bryce","y":2025,"h":"R","v":94.8,"i":18.9,"a":43.7,"e":6.28,"z":0.742,"w":23.3},{"n":"Rogers, Trevor","y":2025,"h":"L","v":93,"i":14.7,"a":22.1,"e":6.62,"z":0.658,"w":24.1},{"n":"Kirby, George","y":2025,"h":"R","v":96.1,"i":13.4,"a":29.4,"e":6.5,"z":0.911,"w":30.7},{"n":"Leasure, Jordan","y":2025,"h":"R","v":96.2,"i":19.3,"a":53.3,"e":6.96,"z":0.743,"w":25.6},{"n":"Gray, Sonny","y":2025,"h":"R","v":91.7,"i":10.5,"a":47.6,"e":6.49,"z":0.706,"w":19.1},{"n":"Stanek, Ryne","y":2025,"h":"R","v":98.6,"i":18.3,"a":49.5,"e":5.91,"z":0.681,"w":24.4},{"n":"Palencia, Daniel","y":2025,"h":"R","v":99.6,"i":15.4,"a":33.9,"e":6.66,"z":0.787,"w":23.3},{"n":"Morton, Charlie","y":2025,"h":"R","v":94.2,"i":12.4,"a":21.1,"e":6.16,"z":0.784,"w":21.2},{"n":"Estévez, Carlos","y":2025,"h":"R","v":95.9,"i":17.2,"a":41.5,"e":6.32,"z":0.649,"w":19.2},{"n":"Martinez, Nick","y":2025,"h":"R","v":92.6,"i":17.8,"a":57.8,"e":5.92,"z":0.737,"w":11.2},{"n":"Mahle, Tyler","y":2025,"h":"R","v":92,"i":18.3,"a":41.1,"e":6.58,"z":0.821,"w":23.5},{"n":"Cameron, Noah","y":2025,"h":"L","v":92.3,"i":16.8,"a":57.9,"e":6.29,"z":0.782,"w":12.6},{"n":"Senga, Kodai","y":2025,"h":"R","v":94.7,"i":16.5,"a":45.7,"e":6.38,"z":0.553,"w":19.9},{"n":"Chivilli, Angel","y":2025,"h":"R","v":97.1,"i":9.5,"a":34.5,"e":6.32,"z":0.477,"w":11},{"n":"Alcantara, Sandy","y":2025,"h":"R","v":97.7,"i":13.1,"a":31.8,"e":6.04,"z":0.691,"w":17},{"n":"Sterner, Justin","y":2025,"h":"R","v":93.5,"i":17.2,"a":35.2,"e":6.49,"z":0.785,"w":24.7},{"n":"Schwellenbach, Spencer","y":2025,"h":"R","v":97.1,"i":14.8,"a":35.8,"e":6.89,"z":0.531,"w":27.1},{"n":"Kelly, Merrill","y":2025,"h":"R","v":91.9,"i":14.8,"a":23.8,"e":6.02,"z":0.551,"w":24.9},{"n":"Vest, Will","y":2025,"h":"R","v":96.7,"i":16.7,"a":52.2,"e":6.38,"z":0.608,"w":22.7},{"n":"Glasnow, Tyler","y":2025,"h":"R","v":95.7,"i":16.4,"a":55.9,"e":7.61,"z":0.545,"w":18.3},{"n":"Blalock, Bradley","y":2025,"h":"R","v":94.6,"i":16.9,"a":62.4,"e":6.57,"z":0.546,"w":8.8},{"n":"Henry, Cole","y":2025,"h":"R","v":94.4,"i":14.2,"a":22.7,"e":6.78,"z":0.719,"w":29.3},{"n":"Kershaw, Clayton","y":2025,"h":"L","v":89,"i":17.5,"a":55.7,"e":6.59,"z":0.489,"w":7},{"n":"Mattson, Isaac","y":2025,"h":"R","v":93.9,"i":18.7,"a":49.4,"e":6.75,"z":0.719,"w":23.1},{"n":"Holmes, Grant","y":2025,"h":"R","v":94.5,"i":15.2,"a":38.8,"e":6.01,"z":0.556,"w":16.7},{"n":"Scott, Tanner","y":2025,"h":"L","v":96.5,"i":16.7,"a":34.7,"e":6.22,"z":0.583,"w":22.6},{"n":"Vesia, Alex","y":2025,"h":"L","v":92.7,"i":20.9,"a":65,"e":6.3,"z":0.853,"w":27.7},{"n":"Birdsong, Hayden","y":2025,"h":"R","v":95.5,"i":18.1,"a":48.2,"e":6.54,"z":0.76,"w":21.1},{"n":"Sheehan, Emmet","y":2025,"h":"R","v":95.6,"i":17.9,"a":34.7,"e":6.72,"z":0.89,"w":26.5},{"n":"Bergert, Ryan","y":2025,"h":"R","v":93.4,"i":18.7,"a":49.2,"e":6.45,"z":0.702,"w":16.8},{"n":"Dreyer, Jack","y":2025,"h":"L","v":92.7,"i":19.6,"a":56.2,"e":6.59,"z":0.698,"w":22.6},{"n":"Peterson, David","y":2025,"h":"L","v":92.3,"i":13.5,"a":40.4,"e":7.22,"z":0.85,"w":21.6},{"n":"De Los Santos, Enyel","y":2025,"h":"R","v":96.2,"i":13,"a":23.3,"e":6.27,"z":0.721,"w":25.4},{"n":"Montgomery, Mason","y":2025,"h":"L","v":98.7,"i":18.5,"a":52.3,"e":6.8,"z":0.684,"w":31.4},{"n":"Misiorowski, Jacob","y":2025,"h":"R","v":99.3,"i":15.9,"a":29.7,"e":7.58,"z":0.719,"w":32.5},{"n":"Suter, Brent","y":2025,"h":"L","v":87.3,"i":14.1,"a":51,"e":7.45,"z":0.723,"w":18.3},{"n":"Abreu, Bryan","y":2025,"h":"R","v":97.3,"i":16.6,"a":40.8,"e":6.63,"z":0.706,"w":36.4},{"n":"Fairbanks, Pete","y":2025,"h":"R","v":97.3,"i":17.2,"a":58.5,"e":6.5,"z":0.652,"w":21.9},{"n":"Finnegan, Kyle","y":2025,"h":"R","v":96.3,"i":17,"a":50.4,"e":6.64,"z":0.597,"w":15.8},{"n":"Gil, Luis","y":2025,"h":"R","v":95.3,"i":16.3,"a":34.8,"e":6.81,"z":0.725,"w":18.8},{"n":"López, Pablo","y":2025,"h":"R","v":94.5,"i":14.2,"a":35.4,"e":7.04,"z":0.639,"w":22.3},{"n":"Beeks, Jalen","y":2025,"h":"L","v":94.4,"i":15.7,"a":47.9,"e":6.64,"z":0.689,"w":21.3},{"n":"Uceta, Edwin","y":2025,"h":"R","v":94,"i":13,"a":13.7,"e":6.11,"z":0.753,"w":38.7},{"n":"Bido, Osvaldo","y":2025,"h":"R","v":94.5,"i":15.8,"a":35.2,"e":6.31,"z":0.728,"w":21.8},{"n":"Vodnik, Victor","y":2025,"h":"R","v":98.7,"i":13.4,"a":40.8,"e":6.69,"z":0.62,"w":17.2},{"n":"Baker, Bryan","y":2025,"h":"R","v":96.7,"i":18.1,"a":54.3,"e":6.43,"z":0.691,"w":27.8},{"n":"Megill, Tylor","y":2025,"h":"R","v":95.4,"i":17,"a":35.4,"e":7.14,"z":0.622,"w":29.6},{"n":"Miller, Mason","y":2025,"h":"R","v":101.2,"i":16.9,"a":35.1,"e":6.73,"z":0.81,"w":37.5},{"n":"Varland, Louis","y":2025,"h":"R","v":98.1,"i":15.7,"a":41.2,"e":6.98,"z":0.572,"w":17.2},{"n":"Detmers, Reid","y":2025,"h":"L","v":95.8,"i":18.1,"a":46.6,"e":6.33,"z":0.787,"w":30.9},{"n":"Mears, Nick","y":2025,"h":"R","v":95.4,"i":18.4,"a":55.2,"e":6.74,"z":0.683,"w":14.6},{"n":"Ferguson, Tyler","y":2025,"h":"R","v":94.8,"i":14.5,"a":27.7,"e":6.19,"z":0.586,"w":22.9},{"n":"Matthews, Zebby","y":2025,"h":"R","v":96.2,"i":16.6,"a":39.5,"e":6.56,"z":0.675,"w":22.4},{"n":"Bednar, David","y":2025,"h":"R","v":97.1,"i":18,"a":38.8,"e":6.69,"z":0.714,"w":22.2},{"n":"Helsley, Ryan","y":2025,"h":"R","v":99.3,"i":17.7,"a":62.2,"e":6.57,"z":0.561,"w":17.8},{"n":"Lugo, Seth","y":2025,"h":"R","v":91.7,"i":15.3,"a":31.7,"e":5.97,"z":0.655,"w":14},{"n":"Lorenzen, Michael","y":2025,"h":"R","v":93.9,"i":14.9,"a":41.2,"e":5.89,"z":0.681,"w":16.6},{"n":"Montero, Keider","y":2025,"h":"R","v":93.9,"i":16.1,"a":41,"e":6.35,"z":0.679,"w":14.2},{"n":"Megill, Trevor","y":2025,"h":"R","v":99.2,"i":19,"a":53.8,"e":6.66,"z":0.604,"w":20.6},{"n":"Akin, Keegan","y":2025,"h":"L","v":93.7,"i":17.2,"a":38.4,"e":5.73,"z":0.698,"w":25.2},{"n":"Ragans, Cole","y":2025,"h":"L","v":95.3,"i":17,"a":38.2,"e":6.15,"z":0.808,"w":28.6},{"n":"Bachar, Lake","y":2025,"h":"R","v":94.8,"i":18.3,"a":36.2,"e":6.09,"z":0.673,"w":25.2},{"n":"Williams, Devin","y":2025,"h":"R","v":94.1,"i":15.7,"a":20.7,"e":7.48,"z":0.834,"w":38},{"n":"Fried, Max","y":2025,"h":"L","v":95.9,"i":15,"a":46,"e":6.57,"z":0.804,"w":24.4},{"n":"Sugano, Tomoyuki","y":2025,"h":"R","v":92.7,"i":16.8,"a":40.9,"e":6.23,"z":0.743,"w":13.9},{"n":"Speier, Gabe","y":2025,"h":"L","v":95,"i":15.1,"a":28,"e":5.94,"z":0.735,"w":33.3},{"n":"Ortiz, Luis","y":2025,"h":"R","v":96.4,"i":11.9,"a":21.9,"e":6.69,"z":0.724,"w":32.3},{"n":"Buehler, Walker","y":2025,"h":"R","v":94,"i":16.9,"a":42.6,"e":6.52,"z":0.732,"w":14.8},{"n":"Young, Brandon","y":2025,"h":"R","v":93.8,"i":18,"a":49,"e":6.64,"z":0.718,"w":18.8},{"n":"Webb, Jacob","y":2025,"h":"R","v":93.4,"i":17.2,"a":34.2,"e":6.41,"z":0.686,"w":22.8},{"n":"Keller, Brad","y":2025,"h":"R","v":97.2,"i":15.1,"a":47.1,"e":5.96,"z":0.561,"w":17.1},{"n":"Legumina, Casey","y":2025,"h":"R","v":94.3,"i":13.5,"a":17,"e":6.73,"z":0.779,"w":28.4},{"n":"Palmquist, Carson","y":2025,"h":"L","v":90.4,"i":12.9,"a":20.7,"e":7.35,"z":0.49,"w":14},{"n":"Morales, Luis","y":2025,"h":"R","v":97.2,"i":16.1,"a":39.3,"e":6.02,"z":0.639,"w":15.7},{"n":"Hernández, Carlos","y":2025,"h":"R","v":97.7,"i":17.5,"a":41.3,"e":6.91,"z":0.689,"w":19},{"n":"Díaz, Edwin","y":2025,"h":"R","v":97.2,"i":12.9,"a":19.3,"e":7.23,"z":0.744,"w":39.4},{"n":"Kolek, Stephen","y":2025,"h":"R","v":94,"i":12.9,"a":33,"e":6.26,"z":0.715,"w":15.4},{"n":"Weissert, Greg","y":2025,"h":"R","v":94.1,"i":12.6,"a":16.2,"e":5.87,"z":0.665,"w":22},{"n":"Alcala, Jorge","y":2025,"h":"R","v":97.4,"i":17.7,"a":51.2,"e":5.82,"z":0.739,"w":28.9},{"n":"Domínguez, Seranthony","y":2025,"h":"R","v":97.7,"i":15.5,"a":31.5,"e":6.37,"z":0.555,"w":26.8},{"n":"Dobbins, Hunter","y":2025,"h":"R","v":95.5,"i":15.8,"a":49.2,"e":6.44,"z":0.62,"w":11.9},{"n":"Burke, Brock","y":2025,"h":"L","v":96.1,"i":15.8,"a":40.9,"e":6.78,"z":0.638,"w":20.4},{"n":"Berríos, José","y":2025,"h":"R","v":93,"i":15.2,"a":38.7,"e":6.42,"z":0.68,"w":15.3},{"n":"Okert, Steven","y":2025,"h":"L","v":92,"i":16.4,"a":34.8,"e":6.27,"z":0.733,"w":20.9},{"n":"Green, Chad","y":2025,"h":"R","v":95.2,"i":18.4,"a":46.1,"e":6.41,"z":0.757,"w":21.9},{"n":"Miller, Shelby","y":2025,"h":"R","v":95.2,"i":17.8,"a":43.9,"e":7.11,"z":0.596,"w":26.3},{"n":"Patrick, Chad","y":2025,"h":"R","v":94.2,"i":16.6,"a":33.6,"e":6.14,"z":0.867,"w":25.5},{"n":"Lopez, Jacob","y":2025,"h":"L","v":90.8,"i":11.9,"a":20.7,"e":7.15,"z":0.77,"w":28.7},{"n":"Snell, Blake","y":2025,"h":"L","v":95.1,"i":17.8,"a":55.8,"e":6.79,"z":0.737,"w":22.1},{"n":"Myers, Tobias","y":2025,"h":"R","v":93.5,"i":19.5,"a":60.7,"e":6.78,"z":0.644,"w":14.7},{"n":"Matsui, Yuki","y":2025,"h":"L","v":92.1,"i":19.6,"a":54.9,"e":5.86,"z":0.618,"w":17.9},{"n":"Alexander, Tyler","y":2025,"h":"L","v":90.8,"i":15.9,"a":32.7,"e":6.21,"z":0.794,"w":20.1},{"n":"Lazar, Max","y":2025,"h":"R","v":94.5,"i":16.3,"a":53.1,"e":6.96,"z":0.624,"w":15.7},{"n":"Allard, Kolby","y":2025,"h":"L","v":90.1,"i":16.2,"a":46.1,"e":6.37,"z":0.677,"w":27.5},{"n":"Eovaldi, Nathan","y":2025,"h":"R","v":94.1,"i":13,"a":32.5,"e":6.87,"z":0.584,"w":14},{"n":"Garcia, Robert","y":2025,"h":"L","v":94.4,"i":13.8,"a":26.2,"e":6.5,"z":0.632,"w":30.3},{"n":"Bellozo, Valente","y":2025,"h":"R","v":90.8,"i":17.5,"a":45.5,"e":6.03,"z":0.724,"w":15.5},{"n":"Ort, Kaleb","y":2025,"h":"R","v":96.4,"i":18.4,"a":41.7,"e":6.26,"z":0.737,"w":26.4},{"n":"Vásquez, Randy","y":2025,"h":"R","v":93.5,"i":15.6,"a":35.4,"e":6.17,"z":0.561,"w":16},{"n":"Burns, Chase","y":2025,"h":"R","v":98.7,"i":18.1,"a":51.8,"e":6.43,"z":0.703,"w":25.2},{"n":"Woodruff, Brandon","y":2025,"h":"R","v":93.1,"i":17.6,"a":43.9,"e":6.46,"z":0.577,"w":32.1},{"n":"Thielbar, Caleb","y":2025,"h":"L","v":92.8,"i":19.1,"a":55.5,"e":6.22,"z":0.633,"w":22.2},{"n":"Nicolas, Kyle","y":2025,"h":"R","v":97.6,"i":17.2,"a":47.5,"e":7.03,"z":0.639,"w":14.9},{"n":"Iglesias, Raisel","y":2025,"h":"R","v":94.9,"i":14.9,"a":30.7,"e":6.18,"z":0.615,"w":28.4},{"n":"Gausman, Kevin","y":2026,"h":"R","v":93.8,"i":16.9,"a":37.5,"e":6.73,"z":0.52,"w":15},{"n":"Misiorowski, Jacob","y":2026,"h":"R","v":100.6,"i":15.3,"a":29.9,"e":7.57,"z":0.781,"w":40.2},{"n":"Peralta, Freddy","y":2026,"h":"R","v":94.3,"i":16.7,"a":33.8,"e":6.57,"z":0.78,"w":22.4},{"n":"Abbott, Andrew","y":2026,"h":"L","v":92.4,"i":16.5,"a":50.7,"e":6.52,"z":0.6,"w":12.2},{"n":"Bradley, Taj","y":2026,"h":"R","v":97.2,"i":18.2,"a":55.7,"e":6.43,"z":0.59,"w":17.5},{"n":"Detmers, Reid","y":2026,"h":"L","v":94.1,"i":17,"a":41.3,"e":6.44,"z":0.765,"w":21.4},{"n":"Gore, MacKenzie","y":2026,"h":"L","v":95.1,"i":16.2,"a":47.2,"e":6.8,"z":0.717,"w":21.5},{"n":"Burns, Chase","y":2026,"h":"R","v":97.6,"i":18.5,"a":53.2,"e":6.35,"z":0.771,"w":17.1},{"n":"Schlittler, Cam","y":2026,"h":"R","v":98,"i":16.9,"a":42.1,"e":6.78,"z":0.844,"w":34.8},{"n":"Chandler, Bubba","y":2026,"h":"R","v":98.3,"i":17.3,"a":43,"e":6.61,"z":0.827,"w":22.2},{"n":"Messick, Parker","y":2026,"h":"L","v":94.4,"i":16.5,"a":41.3,"e":6.55,"z":0.79,"w":25.1},{"n":"Woo, Bryan","y":2026,"h":"R","v":96.1,"i":14.4,"a":24.3,"e":6.39,"z":0.828,"w":25.9},{"n":"Rogers, Trevor","y":2026,"h":"L","v":93.8,"i":15.3,"a":22.4,"e":6.66,"z":0.761,"w":24.7},{"n":"Skenes, Paul","y":2026,"h":"R","v":96.8,"i":13,"a":25.8,"e":6.77,"z":0.896,"w":29.7},{"n":"Pérez, Eury","y":2026,"h":"R","v":98.2,"i":18.1,"a":30.8,"e":6.62,"z":0.618,"w":23.9},{"n":"Harrison, Kyle","y":2026,"h":"L","v":94.8,"i":14.7,"a":31.7,"e":6.62,"z":0.781,"w":27.3},{"n":"Burke, Sean","y":2026,"h":"R","v":94.8,"i":18.6,"a":39.9,"e":6.82,"z":0.803,"w":26},{"n":"Rodriguez, Eduardo","y":2026,"h":"L","v":92.1,"i":15.9,"a":43.8,"e":6.34,"z":0.787,"w":21.6},{"n":"Springs, Jeffrey","y":2026,"h":"L","v":91.3,"i":16.7,"a":46.6,"e":6.58,"z":0.799,"w":15.7},{"n":"Wrobleski, Justin","y":2026,"h":"L","v":94.7,"i":16.1,"a":35.7,"e":5.49,"z":0.731,"w":23.8},{"n":"Gilbert, Logan","y":2026,"h":"R","v":96.4,"i":17.2,"a":42.4,"e":7.54,"z":0.576,"w":22.7},{"n":"deGrom, Jacob","y":2026,"h":"R","v":97.3,"i":16.8,"a":34.4,"e":6.71,"z":0.72,"w":25.4},{"n":"Cease, Dylan","y":2026,"h":"R","v":96.8,"i":18.5,"a":53.5,"e":6.42,"z":0.764,"w":25.2},{"n":"Imanaga, Shota","y":2026,"h":"L","v":91.6,"i":17.7,"a":38.2,"e":6.18,"z":0.854,"w":20.1},{"n":"Manaea, Sean","y":2026,"h":"L","v":91.3,"i":10.7,"a":15.5,"e":6.94,"z":0.716,"w":23.5},{"n":"Sale, Chris","y":2026,"h":"L","v":96.1,"i":9.9,"a":10.9,"e":6.61,"z":0.757,"w":27.5},{"n":"Ryan, Joe","y":2026,"h":"R","v":93.5,"i":13.5,"a":23.5,"e":6.94,"z":0.818,"w":25.4},{"n":"Tolle, Payton","y":2026,"h":"L","v":96.1,"i":15.6,"a":27.6,"e":7.35,"z":0.775,"w":30.5},{"n":"Young, Brandon","y":2026,"h":"R","v":94.4,"i":17.7,"a":42,"e":6.46,"z":0.865,"w":21.3},{"n":"Cole, Gerrit","y":2026,"h":"R","v":96.8,"i":16.8,"a":37.7,"e":6.25,"z":0.632,"w":20.9},{"n":"Castillo, Luis","y":2026,"h":"R","v":95.2,"i":12.4,"a":15.9,"e":5.51,"z":0.884,"w":26.1},{"n":"Baz, Shane","y":2026,"h":"R","v":95.8,"i":16.5,"a":37.4,"e":6.56,"z":0.795,"w":16.1},{"n":"Rodriguez, Grayson","y":2026,"h":"R","v":96.1,"i":15.4,"a":38,"e":7.16,"z":0.602,"w":16.3},{"n":"Hancock, Emerson","y":2026,"h":"R","v":95.4,"i":9,"a":11.3,"e":6.23,"z":0.716,"w":23.3},{"n":"Mahle, Tyler","y":2026,"h":"R","v":92.8,"i":17.4,"a":40.8,"e":6.66,"z":0.771,"w":22.4},{"n":"Ray, Robbie","y":2026,"h":"L","v":93.1,"i":17.4,"a":43.8,"e":6.21,"z":0.926,"w":20.3},{"n":"Pallante, Andre","y":2026,"h":"R","v":95.2,"i":11.7,"a":56.1,"e":6.55,"z":0.589,"w":14.5},{"n":"Boyd, Matthew","y":2026,"h":"L","v":92.8,"i":11.5,"a":23.4,"e":6.29,"z":0.774,"w":15.4},{"n":"Rea, Colin","y":2026,"h":"R","v":93.8,"i":13.4,"a":29.6,"e":6.7,"z":0.673,"w":14.6},{"n":"Skubal, Tarik","y":2026,"h":"L","v":96.8,"i":17.1,"a":47.8,"e":6.38,"z":0.792,"w":26.1},{"n":"Warren, Will","y":2026,"h":"R","v":93.7,"i":15.2,"a":30.1,"e":6.73,"z":0.669,"w":21.8},{"n":"Richards, Trevor","y":2026,"h":"R","v":91.9,"i":19.5,"a":52.7,"e":6.55,"z":0.639,"w":12.9},{"n":"Nelson, Ryne","y":2026,"h":"R","v":96.4,"i":19.1,"a":54.6,"e":6.7,"z":0.723,"w":20.1},{"n":"Kirby, George","y":2026,"h":"R","v":96.7,"i":13.7,"a":33.8,"e":6.58,"z":0.905,"w":23.4},{"n":"Sasaki, Roki","y":2026,"h":"R","v":97.9,"i":16.1,"a":49.1,"e":7.11,"z":0.58,"w":20},{"n":"Cantillo, Joey","y":2026,"h":"L","v":92.2,"i":16.4,"a":50.2,"e":7.27,"z":0.521,"w":14.8},{"n":"Liberatore, Matthew","y":2026,"h":"L","v":94.3,"i":16.5,"a":46.4,"e":6.32,"z":0.729,"w":12.3},{"n":"Blubaugh, AJ","y":2026,"h":"R","v":95.8,"i":17.1,"a":44.1,"e":6.51,"z":0.801,"w":23.4},{"n":"Cavalli, Cade","y":2026,"h":"R","v":96.8,"i":14.6,"a":36,"e":6.39,"z":0.588,"w":22.8},{"n":"Wheeler, Zack","y":2026,"h":"R","v":95.2,"i":14.1,"a":22.2,"e":7.25,"z":0.813,"w":30},{"n":"Gordon, Tanner","y":2026,"h":"R","v":92.7,"i":15,"a":43.6,"e":6.15,"z":0.719,"w":21},{"n":"Jump, Gage","y":2026,"h":"L","v":96.3,"i":16.5,"a":43.5,"e":6.46,"z":0.607,"w":23.2},{"n":"Scott, Christian","y":2026,"h":"R","v":95.5,"i":15.2,"a":29.3,"e":6.96,"z":0.806,"w":27.6},{"n":"Lambert, Peter","y":2026,"h":"R","v":93.9,"i":17.6,"a":48.6,"e":6.12,"z":0.829,"w":26},{"n":"Flaherty, Jack","y":2026,"h":"R","v":92.7,"i":16.1,"a":28.3,"e":6.58,"z":0.505,"w":21.2},{"n":"Wacha, Michael","y":2026,"h":"R","v":93.2,"i":18,"a":53,"e":6.7,"z":0.786,"w":20.5},{"n":"Yesavage, Trey","y":2026,"h":"R","v":94.2,"i":19.4,"a":65.8,"e":6.16,"z":0.693,"w":20.3},{"n":"Hudson, Bryan","y":2026,"h":"L","v":91.9,"i":12.1,"a":11.7,"e":7.35,"z":0.514,"w":23.4},{"n":"Miller, Bryce","y":2026,"h":"R","v":95.9,"i":18.6,"a":46.2,"e":6.29,"z":0.655,"w":21.9},{"n":"Smith, Cade","y":2026,"h":"R","v":97.5,"i":16.8,"a":38.6,"e":7.41,"z":0.702,"w":29.9},{"n":"Fuentes, Didier","y":2026,"h":"R","v":97.3,"i":14.8,"a":23.7,"e":6.89,"z":0.673,"w":29},{"n":"Luzardo, Jesús","y":2026,"h":"L","v":96.8,"i":13.6,"a":29.1,"e":5.73,"z":0.719,"w":19.5},{"n":"López, Reynaldo","y":2026,"h":"R","v":94.1,"i":16.6,"a":40.9,"e":6.55,"z":0.58,"w":15.3},{"n":"Harris, Hogan","y":2026,"h":"L","v":95.2,"i":17.9,"a":55.8,"e":6.6,"z":0.591,"w":23.2},{"n":"Anderson, Drew","y":2026,"h":"R","v":95.3,"i":15.4,"a":41.8,"e":6.55,"z":0.84,"w":18.6},{"n":"Jones, Jared","y":2026,"h":"R","v":98.2,"i":15.6,"a":40.5,"e":6.67,"z":0.721,"w":23.3},{"n":"Williams, Gavin","y":2026,"h":"R","v":97.6,"i":14.5,"a":33.6,"e":7.06,"z":0.891,"w":31.8},{"n":"Lauer, Eric","y":2026,"h":"L","v":91.1,"i":15.3,"a":37.4,"e":5.85,"z":0.854,"w":19.8},{"n":"Ashcraft, Braxton","y":2026,"h":"R","v":97.3,"i":15.3,"a":37.7,"e":6.36,"z":0.747,"w":17.2},{"n":"Junk, Janson","y":2026,"h":"R","v":94.1,"i":18.5,"a":45.9,"e":6.36,"z":0.696,"w":14.2},{"n":"Painter, Andrew","y":2026,"h":"R","v":96.6,"i":16.7,"a":44.5,"e":6.53,"z":0.71,"w":16.4},{"n":"McClanahan, Shane","y":2026,"h":"L","v":95.6,"i":16,"a":39.5,"e":6.65,"z":0.645,"w":19.5},{"n":"Matthews, Zebby","y":2026,"h":"R","v":95.2,"i":16.1,"a":37.3,"e":6.46,"z":0.601,"w":14.8},{"n":"Mejia, Juan","y":2026,"h":"R","v":96.9,"i":10.5,"a":35.2,"e":6.04,"z":0.669,"w":17.9},{"n":"Feltner, Ryan","y":2026,"h":"R","v":94.8,"i":12.9,"a":44,"e":6.53,"z":0.668,"w":13.8},{"n":"Mize, Casey","y":2026,"h":"R","v":93.3,"i":17.8,"a":43.6,"e":6.83,"z":0.745,"w":18.9},{"n":"Bibee, Tanner","y":2026,"h":"R","v":94,"i":15.6,"a":54.7,"e":6.72,"z":0.832,"w":15.5},{"n":"Montero, Keider","y":2026,"h":"R","v":94.3,"i":16.4,"a":42.4,"e":6.35,"z":0.735,"w":13.6},{"n":"Holmes, Grant","y":2026,"h":"R","v":94.2,"i":15.4,"a":39.1,"e":6,"z":0.592,"w":15.6},{"n":"Lopez, Jacob","y":2026,"h":"L","v":90.3,"i":12.7,"a":19.2,"e":7.06,"z":0.721,"w":19.8},{"n":"Vásquez, Randy","y":2026,"h":"R","v":95.1,"i":16,"a":33.4,"e":6.07,"z":0.704,"w":20.5},{"n":"Rasmussen, Drew","y":2026,"h":"R","v":95.8,"i":17.9,"a":52.4,"e":6.52,"z":0.886,"w":26.4},{"n":"King, Bryan","y":2026,"h":"L","v":92,"i":13.3,"a":34.5,"e":6.53,"z":0.852,"w":19.2},{"n":"Henderson, Logan","y":2026,"h":"R","v":93.1,"i":16.9,"a":29.8,"e":6.28,"z":0.704,"w":20.8},{"n":"Petersen, Michael","y":2026,"h":"R","v":98,"i":19.4,"a":51.5,"e":6.14,"z":0.801,"w":27.1},{"n":"Headrick, Brent","y":2026,"h":"L","v":94.1,"i":17.5,"a":40.4,"e":6.94,"z":0.595,"w":21.1},{"n":"Kay, Anthony","y":2026,"h":"L","v":95.9,"i":14.9,"a":34.6,"e":5.85,"z":0.736,"w":19.2},{"n":"McGreevy, Michael","y":2026,"h":"R","v":91.9,"i":12.4,"a":33.2,"e":6.72,"z":0.831,"w":14.8},{"n":"Ober, Bailey","y":2026,"h":"R","v":88,"i":16.1,"a":28.2,"e":7.18,"z":0.803,"w":14.6},{"n":"Sheehan, Emmet","y":2026,"h":"R","v":94.4,"i":18.3,"a":32.1,"e":6.65,"z":0.979,"w":30.6},{"n":"Gallen, Zac","y":2026,"h":"R","v":93.4,"i":16.5,"a":43.6,"e":6.59,"z":0.568,"w":6.4},{"n":"Ohtani, Shohei","y":2026,"h":"R","v":98.1,"i":14,"a":33.7,"e":6.66,"z":0.519,"w":26.9},{"n":"Kelly, Merrill","y":2026,"h":"R","v":92.1,"i":14.4,"a":23.5,"e":6.12,"z":0.64,"w":14.6},{"n":"Irvin, Jake","y":2026,"h":"R","v":93.2,"i":14,"a":26.7,"e":7.16,"z":0.647,"w":23.6},{"n":"Soriano, José","y":2026,"h":"R","v":97.1,"i":13.5,"a":34.7,"e":6.75,"z":0.545,"w":21.4},{"n":"Latz, Jacob","y":2026,"h":"L","v":94.8,"i":19.1,"a":52,"e":6.5,"z":0.838,"w":22.5},{"n":"Bennett, Jake","y":2026,"h":"L","v":92.8,"i":11.8,"a":31,"e":7.1,"z":0.892,"w":20.4},{"n":"Taylor, Grant","y":2026,"h":"R","v":98.1,"i":16.7,"a":57.9,"e":7.19,"z":0.758,"w":28},{"n":"Martin, Davis","y":2026,"h":"R","v":93.9,"i":13.9,"a":35.7,"e":6.38,"z":0.678,"w":24.7},{"n":"Perkins, Jack","y":2026,"h":"R","v":95.7,"i":14.6,"a":33.2,"e":6.33,"z":0.766,"w":16.8},{"n":"Scherzer, Max","y":2026,"h":"R","v":92.9,"i":16.4,"a":31.3,"e":6.2,"z":0.636,"w":18.8},{"n":"Cameron, Noah","y":2026,"h":"L","v":92.5,"i":16.9,"a":52.9,"e":6.28,"z":0.803,"w":17.1},{"n":"Pfaadt, Brandon","y":2026,"h":"R","v":93.2,"i":14.8,"a":27.5,"e":6.62,"z":0.773,"w":14.8},{"n":"Hughes, Gabriel","y":2026,"h":"R","v":92.4,"i":10.4,"a":43.8,"e":6.93,"z":0.589,"w":18.4},{"n":"Yamamoto, Yoshinobu","y":2026,"h":"R","v":96.1,"i":16.1,"a":40.3,"e":6.56,"z":0.67,"w":29.1},{"n":"Seymour, Ian","y":2026,"h":"L","v":91.4,"i":16.8,"a":40.6,"e":6.31,"z":0.833,"w":26},{"n":"Alcantara, Sandy","y":2026,"h":"R","v":97.5,"i":13.4,"a":33.2,"e":6.02,"z":0.685,"w":20.8},{"n":"Soroka, Michael","y":2026,"h":"R","v":93.6,"i":13.9,"a":26.5,"e":6.19,"z":0.849,"w":16.7},{"n":"Melton, Troy","y":2026,"h":"R","v":96.4,"i":15.2,"a":38.6,"e":6.77,"z":0.68,"w":17.3},{"n":"Megill, Trevor","y":2026,"h":"R","v":97.9,"i":19,"a":54.1,"e":6.61,"z":0.626,"w":21.3},{"n":"Finnegan, Kyle","y":2026,"h":"R","v":96.2,"i":17.7,"a":51.7,"e":6.63,"z":0.604,"w":16.9},{"n":"May, Dustin","y":2026,"h":"R","v":96.9,"i":15.2,"a":34.7,"e":6.74,"z":0.843,"w":22.8},{"n":"Nola, Aaron","y":2026,"h":"R","v":92.3,"i":14.6,"a":19.4,"e":6.94,"z":0.636,"w":14.1},{"n":"Sugano, Tomoyuki","y":2026,"h":"R","v":92.6,"i":14.7,"a":40.6,"e":6.23,"z":0.609,"w":16.9},{"n":"Mlodzinski, Carmen","y":2026,"h":"R","v":95,"i":12,"a":30.7,"e":6.46,"z":0.803,"w":16.3},{"n":"Stanek, Ryne","y":2026,"h":"R","v":98,"i":17.6,"a":46.4,"e":5.96,"z":0.748,"w":26.5},{"n":"Newcomb, Sean","y":2026,"h":"L","v":94.9,"i":14.1,"a":25.7,"e":5.81,"z":0.712,"w":28},{"n":"Woods Richardson, Simeon","y":2026,"h":"R","v":92.6,"i":18.4,"a":47.6,"e":6.72,"z":0.594,"w":18.5},{"n":"Keller, Mitch","y":2026,"h":"R","v":93.3,"i":15.1,"a":35.3,"e":6.61,"z":0.831,"w":16.9},{"n":"Morris, Andrew","y":2026,"h":"R","v":97.4,"i":16.8,"a":59.4,"e":6.28,"z":0.637,"w":19.8},{"n":"Montgomery, Mason","y":2026,"h":"L","v":98.5,"i":17.9,"a":55.3,"e":6.96,"z":0.763,"w":30.5},{"n":"Peterson, David","y":2026,"h":"L","v":92.5,"i":12.1,"a":40,"e":7.17,"z":0.939,"w":20.3},{"n":"Littell, Zack","y":2026,"h":"R","v":91.7,"i":16.4,"a":39.4,"e":6.22,"z":0.783,"w":14.7},{"n":"Vesia, Alex","y":2026,"h":"L","v":92.1,"i":21.2,"a":69.5,"e":6.42,"z":0.919,"w":26.6},{"n":"De Los Santos, Enyel","y":2026,"h":"R","v":95.1,"i":13.7,"a":24.7,"e":6.3,"z":0.834,"w":16.9},{"n":"Cecconi, Slade","y":2026,"h":"R","v":93.6,"i":16.2,"a":38.8,"e":6.52,"z":0.847,"w":18.3},{"n":"Legumina, Casey","y":2026,"h":"R","v":93,"i":13.4,"a":15.1,"e":6.85,"z":0.735,"w":23.3},{"n":"Kimbrel, Craig","y":2026,"h":"R","v":93.6,"i":15,"a":23.7,"e":6.75,"z":0.836,"w":23.6},{"n":"Rodón, Carlos","y":2026,"h":"L","v":94.3,"i":18.3,"a":45.6,"e":6.16,"z":0.734,"w":24.2},{"n":"Alvarado, Elvis","y":2026,"h":"R","v":98.7,"i":14.7,"a":22.1,"e":5.76,"z":0.774,"w":32.9},{"n":"Suárez, Albert","y":2026,"h":"R","v":93.6,"i":16.9,"a":42.6,"e":6.57,"z":0.941,"w":22},{"n":"Imai, Tatsuya","y":2026,"h":"R","v":94.8,"i":10.9,"a":25.8,"e":6,"z":0.723,"w":21.3},{"n":"Alvarez, Andrew","y":2026,"h":"L","v":92.2,"i":13.8,"a":46.6,"e":6.34,"z":0.725,"w":12.6},{"n":"Freeland, Kyle","y":2026,"h":"L","v":91.3,"i":14,"a":28.1,"e":6.6,"z":0.699,"w":12.8},{"n":"Varland, Louis","y":2026,"h":"R","v":98.8,"i":16.3,"a":39.3,"e":6.89,"z":0.642,"w":24.6},{"n":"Cruz, Steven","y":2026,"h":"R","v":98.5,"i":14.3,"a":27.7,"e":6.57,"z":0.649,"w":29.2},{"n":"Prielipp, Connor","y":2026,"h":"L","v":95.6,"i":15.2,"a":39.2,"e":5.84,"z":0.831,"w":15.6},{"n":"Festa, Matt","y":2026,"h":"R","v":92.7,"i":11.7,"a":33.5,"e":6.45,"z":0.796,"w":28.5},{"n":"Sewald, Paul","y":2026,"h":"R","v":91.4,"i":12.3,"a":15.1,"e":6.35,"z":0.847,"w":22.3},{"n":"Miller, Mason","y":2026,"h":"R","v":101.4,"i":16.4,"a":40.5,"e":6.76,"z":0.833,"w":36.5},{"n":"Santillan, Tony","y":2026,"h":"R","v":94.5,"i":14,"a":25.5,"e":6.06,"z":0.799,"w":17.9},{"n":"King, Michael","y":2026,"h":"R","v":94.3,"i":14.9,"a":25.6,"e":5.87,"z":0.916,"w":27.8},{"n":"Vodnik, Victor","y":2026,"h":"R","v":98.6,"i":13.3,"a":43.8,"e":6.71,"z":0.692,"w":18.1},{"n":"Gómez, Yoendrys","y":2026,"h":"R","v":95.9,"i":16.1,"a":30.9,"e":6.85,"z":0.588,"w":25},{"n":"Burke, Brock","y":2026,"h":"L","v":96.2,"i":15.3,"a":43.3,"e":6.8,"z":0.662,"w":27.2},{"n":"Lowder, Rhett","y":2026,"h":"R","v":93.7,"i":13.4,"a":28.5,"e":6.15,"z":0.733,"w":12.4},{"n":"Sabrowski, Erik","y":2026,"h":"L","v":94.1,"i":19.2,"a":45.3,"e":6.62,"z":0.737,"w":25.6},{"n":"Morillo, Juan","y":2026,"h":"R","v":98.6,"i":16.3,"a":47,"e":6.37,"z":0.782,"w":30.8},{"n":"Pagán, Emilio","y":2026,"h":"R","v":94.9,"i":18,"a":40.5,"e":6.77,"z":0.765,"w":20.6},{"n":"Mattson, Isaac","y":2026,"h":"R","v":94.2,"i":18.1,"a":46.3,"e":6.71,"z":0.761,"w":19.3},{"n":"Mikolas, Miles","y":2026,"h":"R","v":93.2,"i":15.3,"a":43.9,"e":6.18,"z":0.542,"w":14.3},{"n":"Drohan, Shane","y":2026,"h":"L","v":94.9,"i":14.1,"a":32.9,"e":6.21,"z":0.743,"w":29.5},{"n":"Gray, Sonny","y":2026,"h":"R","v":91.5,"i":11.3,"a":47.1,"e":6.4,"z":0.641,"w":12.7},{"n":"Leahy, Kyle","y":2026,"h":"R","v":94.3,"i":14.5,"a":42.8,"e":7.25,"z":0.771,"w":17.5},{"n":"Weathers, Ryan","y":2026,"h":"L","v":95.8,"i":15.4,"a":32.8,"e":5.75,"z":0.669,"w":21.6},{"n":"Abreu, Bryan","y":2026,"h":"R","v":95.7,"i":16.7,"a":42.1,"e":6.61,"z":0.857,"w":27.8},{"n":"Barnett, Mason","y":2026,"h":"R","v":94.9,"i":15.1,"a":55.2,"e":6.23,"z":0.663,"w":19.8},{"n":"Early, Connelly","y":2026,"h":"L","v":94,"i":16,"a":30.4,"e":6.8,"z":0.759,"w":23.9},{"n":"Webb, Jacob","y":2026,"h":"R","v":94.2,"i":16.2,"a":32.7,"e":6.35,"z":0.803,"w":26.5},{"n":"Arrighetti, Spencer","y":2026,"h":"R","v":92.4,"i":13.8,"a":19.4,"e":7.33,"z":0.772,"w":18.9},{"n":"McLean, Nolan","y":2026,"h":"R","v":96,"i":14,"a":30.8,"e":6.49,"z":0.831,"w":27.2},{"n":"Lodolo, Nick","y":2026,"h":"L","v":93.8,"i":8.7,"a":14.3,"e":6.21,"z":0.822,"w":18.1},{"n":"Javier, Cristian","y":2026,"h":"R","v":93.2,"i":17.7,"a":35,"e":6.17,"z":0.905,"w":27.4},{"n":"Farris, Mitch","y":2026,"h":"L","v":91.7,"i":17.3,"a":50,"e":6.75,"z":0.495,"w":16.6},{"n":"Leiter, Jack","y":2026,"h":"R","v":96.7,"i":17.4,"a":46.3,"e":6.72,"z":0.691,"w":22.4},{"n":"Yates, Kirby","y":2026,"h":"R","v":90.8,"i":13.3,"a":18.3,"e":6.04,"z":0.748,"w":26.3},{"n":"Kikuchi, Yusei","y":2026,"h":"L","v":95.5,"i":14.9,"a":46.5,"e":6.83,"z":0.53,"w":18.6},{"n":"Gusto, Ryan","y":2026,"h":"R","v":94.7,"i":16.8,"a":46.4,"e":6.5,"z":0.765,"w":23.3},{"n":"Senga, Kodai","y":2026,"h":"R","v":96.3,"i":16.2,"a":47.1,"e":6.38,"z":0.559,"w":15.7},{"n":"Dreyer, Jack","y":2026,"h":"L","v":94,"i":19.5,"a":58.6,"e":6.66,"z":0.838,"w":25.3},{"n":"Domínguez, Seranthony","y":2026,"h":"R","v":97.3,"i":14.2,"a":29.5,"e":6.35,"z":0.601,"w":24.2},{"n":"Marinaccio, Ron","y":2026,"h":"R","v":93.7,"i":13.1,"a":26.8,"e":6.65,"z":0.73,"w":26.2},{"n":"Scott, Tanner","y":2026,"h":"L","v":96.9,"i":16.3,"a":33.8,"e":6.17,"z":0.705,"w":30},{"n":"Myers, Tobias","y":2026,"h":"R","v":92.5,"i":20,"a":63.7,"e":6.66,"z":0.626,"w":12.6},{"n":"Graceffo, Gordon","y":2026,"h":"R","v":95.3,"i":15.5,"a":50,"e":6.32,"z":0.768,"w":12.8},{"n":"Buehler, Walker","y":2026,"h":"R","v":94,"i":15.8,"a":45.3,"e":6.5,"z":0.778,"w":14.6},{"n":"Lord, Brad","y":2026,"h":"R","v":94.6,"i":10.3,"a":17.4,"e":5.41,"z":0.718,"w":23},{"n":"Bradish, Kyle","y":2026,"h":"R","v":94.2,"i":13.3,"a":53,"e":6.32,"z":0.878,"w":14.4},{"n":"Weaver, Luke","y":2026,"h":"R","v":95.3,"i":18.8,"a":47.1,"e":6.11,"z":0.687,"w":22.2},{"n":"Ginkel, Kevin","y":2026,"h":"R","v":95.7,"i":15.5,"a":42.6,"e":6.81,"z":0.874,"w":18.8},{"n":"Gasser, Robert","y":2026,"h":"L","v":92.9,"i":14.4,"a":23.7,"e":6.9,"z":0.819,"w":28.9},{"n":"Lorenzen, Michael","y":2026,"h":"R","v":94,"i":13.8,"a":39.5,"e":5.84,"z":0.665,"w":9.7},{"n":"Ureña, Walbert","y":2026,"h":"R","v":97.9,"i":12.6,"a":42.1,"e":6.07,"z":0.677,"w":21.1},{"n":"Morán, Jovani","y":2026,"h":"L","v":92.8,"i":17.1,"a":46.5,"e":6.58,"z":0.581,"w":19.4},{"n":"Bachar, Lake","y":2026,"h":"R","v":94.4,"i":18.3,"a":40.2,"e":5.93,"z":0.841,"w":15.3},{"n":"Baker, Bryan","y":2026,"h":"R","v":96.3,"i":19.2,"a":55.3,"e":6.39,"z":0.717,"w":23.7},{"n":"Hurt, Kyle","y":2026,"h":"R","v":96.6,"i":16.5,"a":44.5,"e":6.51,"z":0.72,"w":32.2},{"n":"Rolison, Ryan","y":2026,"h":"L","v":94.7,"i":14.4,"a":47.8,"e":6.6,"z":0.583,"w":13.7},{"n":"Suarez, Ranger","y":2026,"h":"L","v":91.5,"i":12.1,"a":41.2,"e":6.05,"z":0.535,"w":16.8},{"n":"Suter, Brent","y":2026,"h":"L","v":87.8,"i":15.4,"a":47.6,"e":7.43,"z":0.807,"w":23.3},{"n":"Bradford, Cody","y":2026,"h":"L","v":88.6,"i":16.8,"a":52.5,"e":7.2,"z":0.705,"w":16.9},{"n":"Brown, Hunter","y":2026,"h":"R","v":96.2,"i":16.7,"a":52.7,"e":6.76,"z":0.876,"w":23.4},{"n":"Elder, Bryce","y":2026,"h":"R","v":92.4,"i":15.4,"a":48.3,"e":6.3,"z":0.89,"w":17.3},{"n":"Silseth, Chase","y":2026,"h":"R","v":95.9,"i":16.1,"a":34.5,"e":5.97,"z":0.777,"w":38.3},{"n":"Patrick, Chad","y":2026,"h":"R","v":95.6,"i":15.3,"a":31.5,"e":6.06,"z":0.798,"w":31.2},{"n":"Griffin, Foster","y":2026,"h":"L","v":91.5,"i":15.9,"a":44.6,"e":6.42,"z":0.68,"w":19.4},{"n":"Quantrill, Cal","y":2026,"h":"R","v":93.8,"i":15.9,"a":43.8,"e":6.4,"z":0.899,"w":27.6},{"n":"Sproat, Brandon","y":2026,"h":"R","v":96.8,"i":12.7,"a":33.1,"e":6.34,"z":0.545,"w":23},{"n":"Medina, Luis","y":2026,"h":"R","v":97.7,"i":15.6,"a":39.5,"e":6.17,"z":0.65,"w":23.5},{"n":"Burrows, Mike","y":2026,"h":"R","v":95,"i":16.5,"a":39.6,"e":6.37,"z":0.784,"w":12.7},{"n":"Meyer, Max","y":2026,"h":"R","v":95.1,"i":17.4,"a":41.9,"e":6.13,"z":0.599,"w":12.5},{"n":"Agnos, Zach","y":2026,"h":"R","v":94.4,"i":14.5,"a":39,"e":6.17,"z":0.841,"w":15.1},{"n":"Senzatela, Antonio","y":2026,"h":"R","v":97.3,"i":13.3,"a":39.4,"e":6.23,"z":0.894,"w":28.6},{"n":"Sulser, Cole","y":2026,"h":"R","v":92.3,"i":18.9,"a":42.5,"e":6.64,"z":0.834,"w":21.5},{"n":"Lugo, Seth","y":2026,"h":"R","v":91.7,"i":15.3,"a":28.5,"e":5.95,"z":0.639,"w":14.9}]
+;
+
+const ids = ["v", "i", "a", "e", "z"];
+const el = id => document.getElementById(id);
+let hand = "R";
+
+function predict(p) {
+  const s = MODEL.intercept
+    + MODEL.velo * (p.v - CENTER.velo) + MODEL.ride * (p.i - CENTER.ride)
+    + MODEL.arm * (p.a - CENTER.arm) + MODEL.ext * (p.e - CENTER.ext)
+    + MODEL.height * (p.z - CENTER.height) + (p.h === "L" ? MODEL.lefty : 0);
+  return Math.max(s, 0) ** 2;
+}
+
+const sortedWhiffs = PITCHERS.map(p => p.w).sort((x, y) => x - y);
+function percentile(w) {
+  let below = 0;
+  for (const x of sortedWhiffs) { if (x < w) below++; else break; }
+  return Math.round(100 * below / sortedWhiffs.length);
+}
+function ordinal(n) {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+function displayName(p) {
+  const [last, first] = p.n.split(", ");
+  return `${first} ${last}`;
+}
+
+function current() {
+  const p = { h: hand };
+  ids.forEach(k => p[k] = parseFloat(el(k).value));
+  return p;
+}
+
+function render() {
+  const p = current();
+  el("v-out").textContent = p.v.toFixed(1) + " mph";
+  el("i-out").textContent = p.i.toFixed(1) + " in";
+  el("a-out").textContent = p.a.toFixed(1) + "°";
+  el("e-out").textContent = p.e.toFixed(2) + " ft";
+  el("z-out").textContent = p.z.toFixed(2) + (p.z >= 0.8 ? " (high)" : p.z <= 0.6 ? " (low)" : "");
+
+  const w = predict(p);
+  el("pred").innerHTML = w.toFixed(1) + "<small>%</small>";
+  el("pred-sub").textContent = "of swings at this four-seamer would miss over a season";
+  el("pct").textContent = ordinal(percentile(w));
+  const d = w - 21.4;
+  el("diff").textContent = (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(1) + " pts";
+
+  // One-at-a-time contributions from an average righty's fastball
+  const base = { h: "R", v: CENTER.velo, i: CENTER.ride, a: CENTER.arm, e: CENTER.ext, z: CENTER.height };
+  const baseW = predict(base);
+  const parts = [
+    ["Velocity", { ...base, v: p.v }], ["Ride", { ...base, i: p.i }],
+    ["Arm angle", { ...base, a: p.a }], ["Extension", { ...base, e: p.e }],
+    ["Pitch height", { ...base, z: p.z }], ["Left-handed", { ...base, h: p.h }]
+  ].map(([name, q]) => [name, predict(q) - baseW]);
+  const maxAbs = 8;
+  el("contrib").innerHTML = parts.map(([name, c]) => {
+    const width = Math.min(Math.abs(c) / maxAbs, 1) * 50;
+    const cls = c >= 0 ? "pos" : "neg";
+    const sign = c >= 0 ? "+" : "−";
+    return `<div class="crow"><span>${name}</span>
+      <div class="cbar"><div class="fill ${cls}" style="width:${width}%"></div><div class="mid"></div></div>
+      <span class="cnum">${sign}${Math.abs(c).toFixed(1)}</span></div>`;
+  }).join("");
+
+  // Nearest neighbours on standardized traits, same hand
+  const near = PITCHERS.filter(q => q.h === p.h).map(q => ({
+    q, d: ids.reduce((s, k) => s + ((q[k] - p[k]) / SD[k]) ** 2, 0)
+  })).sort((x, y) => x.d - y.d).slice(0, 5);
+  el("similar").innerHTML = near.map(({ q }) =>
+    `<tr><td>${displayName(q)} <span class="hint">${q.y}</span></td>
+     <td class="num">${q.v.toFixed(1)}</td><td class="num">${q.i.toFixed(1)}</td>
+     <td class="num">${q.a.toFixed(0)}°</td><td class="num">${q.w.toFixed(1)}%</td></tr>`
+  ).join("");
+}
+
+function setValues(p, h) {
+  ids.forEach(k => el(k).value = p[k]);
+  setHand(h);
+}
+function setHand(h) {
+  hand = h;
+  document.querySelectorAll(".hand button").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.hand === h)));
+  render();
+}
+
+// Pitcher search
+const labelOf = p => `${displayName(p)} (${p.y})`;
+const byLabel = new Map(PITCHERS.map(p => [labelOf(p), p]));
+el("pitcher-list").innerHTML = [...byLabel.keys()].sort()
+  .map(l => `<option value="${l.replace(/"/g, "&quot;")}"></option>`).join("");
+el("search").addEventListener("input", () => {
+  const p = byLabel.get(el("search").value);
+  if (!p) return;
+  setValues(p, p.h);
+  el("loaded").textContent = `Loaded ${labelOf(p)}: actual whiff rate ${p.w.toFixed(1)}%, predicted ${predict(p).toFixed(1)}%.`;
+});
+el("reset").addEventListener("click", () => {
+  setValues(LEAGUE, "R");
+  el("search").value = "";
+  el("loaded").textContent = "";
+});
+ids.forEach(k => el(k).addEventListener("input", () => { el("loaded").textContent = ""; render(); }));
+document.querySelectorAll(".hand button").forEach(b =>
+  b.addEventListener("click", () => { el("loaded").textContent = ""; setHand(b.dataset.hand); }));
+
+setValues(LEAGUE, "R");
+</script>
+</body>
+</html>

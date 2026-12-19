@@ -6,6 +6,7 @@
 
 # Knitting by-products
 *.html
+!docs/index.html
 *_cache/
 analysis/*.pdf
 analysis/*.tex
