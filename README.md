@@ -52,39 +52,59 @@ Converted back to whiff-rate percentage points, starting from an average right-h
 
 **The surprise:** on its own, ride had almost no relationship with whiff rate (r = 0.03). High-slot pitchers get more ride but fewer whiffs, so the two cancel out. Holding velocity and arm angle constant, the correlation rose to 0.30.
 
+## Part 2: Adding location, extension, and approach angle
+
+The leaderboards don't include where pitches are thrown or how far in front of the rubber they're released, so Part 2 downloads every pitch from 2025 and 2026 (about 1.4 million) and averages each pitcher's four-seamers into new variables.
+
+![Whiff rate vs. average height in the strike zone](figures/fig_height_vs_whiff.png)
+
+| Model (fit on 2025) | 2025 R² | 2026 prediction error | 2026 R² |
+| --- | --- | --- | --- |
+| Part 1 (velo, ride, arm angle, hand) | 0.355 | 4.63 pts | 0.33 |
+| **+ location and extension** | **0.479** | **4.45 pts** | **0.43** |
+
+- **Location was the biggest missing piece.** A four-seamer thrown about 2 inches higher in the zone is worth about 2.3 whiff points.
+- **The Part 1 findings hold.** Velocity, ride, a lower arm slot, and left-handedness all still add whiffs with location included; ride's effect shrinks by about a third, since pitchers with more ride also tend to throw higher.
+- **Vertical approach angle is the strongest single predictor** of whiff rate (r = 0.52, vs. 0.40 for velocity).
+- **Ride × pitch height:** no interaction at the level of pitcher averages (p = 0.60). The sharper, pitch-by-pitch test is next.
+
+Full analysis: [`analysis/02_pitch_level_features.md`](analysis/02_pitch_level_features.md)
+
 ## Limitations
 
-- No pitch location or extension data (not on the public leaderboards)
+- Pitcher-season averages: a pitch-by-pitch model is needed to test effects that depend on each pitch's location
 - Covers four-seam pitchers only; sinker-first pitchers aren't in the sample
 - The 100-PA minimum favors pitchers good enough to keep pitching
 - Observational data: associations, not causes
-- Explains about a third of the variation in whiff rate
 
 ## Next steps
 
-- Pull pitch-by-pitch Statcast data to add location, extension, and vertical approach angle
-- Test whether ride helps most on fastballs thrown high in the zone
+- Pitch-by-pitch logistic regression: does ride raise the chance of a whiff more on high pitches?
 - Model contact quality allowed, not just whiffs
 
 ## Repository contents
 
 | Path | What it is |
 | --- | --- |
-| [`analysis/fastball_whiff_analysis.md`](analysis/fastball_whiff_analysis.md) | Full analysis with code and output (viewable on GitHub) |
-| [`analysis/fastball_whiff_analysis.Rmd`](analysis/fastball_whiff_analysis.Rmd) | R Markdown source |
-| [`report/stat325-final-report.pdf`](report/stat325-final-report.pdf) | Written report (5 pages) |
-| `data/` | Baseball Savant CSV exports |
+| [`analysis/fastball_whiff_analysis.md`](analysis/fastball_whiff_analysis.md) | Part 1: full analysis with code and output (viewable on GitHub) |
+| [`analysis/02_pitch_level_features.md`](analysis/02_pitch_level_features.md) | Part 2: location, extension, and approach angle |
+| `analysis/*.Rmd` | R Markdown sources for both parts |
+| [`R/01_download_statcast.R`](R/01_download_statcast.R) | Downloads every pitch from 2025–2026 Statcast |
+| [`R/02_build_pitch_features.R`](R/02_build_pitch_features.R) | Builds per-pitcher four-seam features (extension, VAA, location) |
+| [`report/stat325-final-report.pdf`](report/stat325-final-report.pdf) | Part 1 written report (5 pages) |
+| `data/` | Baseball Savant leaderboard exports; `data/processed/` holds the pitch-level features |
 | `figures/` | Figures used in the report and this README |
 
 ## Reproduce
 
 1. Clone this repo and open `fastball-whiff-model.Rproj` in RStudio.
-2. Install the packages: `install.packages(c("tidyverse", "car", "knitr", "rmarkdown"))`
-3. Open `analysis/fastball_whiff_analysis.Rmd` and click **Knit**.
+2. Install the packages: `install.packages(c("tidyverse", "car", "knitr", "rmarkdown", "baseballr"))`
+3. Open either `.Rmd` in `analysis/` and click **Knit**. Both run from the files included in `data/`.
+4. Optional: to rebuild the pitch-level features from scratch, run `R/01_download_statcast.R` (about 30–60 minutes) and then `R/02_build_pitch_features.R`.
 
 ## About
 
-Originally completed as a final project for STAT 325 (Data Analysis and Linear Regression Models) at Case Western Reserve University, and being extended as a portfolio project.
+Originally completed as a final project for STAT 325 (Regression) at Case Western Reserve University, and being extended as a portfolio project.
 
 **Nate Arterburn**: Data Science and Analytics, Case Western Reserve University
 
