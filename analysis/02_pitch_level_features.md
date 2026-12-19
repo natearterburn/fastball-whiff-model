@@ -1,7 +1,7 @@
 Adding Pitch-Level Features: Location, Extension, and Approach Angle
 ================
 Nate Arterburn
-December 18, 2026
+December 19, 2026
 
 # What this part adds
 
@@ -201,7 +201,7 @@ height_plot
 
 ``` r
 ggsave("../figures/fig_height_vs_whiff.png", height_plot,
-       width = 6.5, height = 4, dpi = 300)
+       width = 6.5, height = 4, dpi = 300, bg = "white")
 ```
 
 # 4. Train / test split and centering

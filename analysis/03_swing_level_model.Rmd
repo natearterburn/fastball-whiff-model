@@ -1,0 +1,474 @@
+---
+title: "Pitch by Pitch: Does Ride Matter More on High Fastballs?"
+subtitle: "Part 3 of the four-seam whiff analysis"
+author: "Nate Arterburn"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  github_document: default
+  pdf_document: default
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 6.5, fig.height = 4)
+```
+
+# What this part adds
+
+Part 2 tested whether ride helps more on high fastballs using each
+pitcher's *average* ride and *average* pitch height, and found no
+interaction. But an average mixes a pitcher's high and low pitches
+together, which can hide an effect that happens pitch by pitch.
+
+This part goes down to individual swings. For each of about 145,000 swings
+at four-seam fastballs, the outcome is simple: **whiff (1) or contact (0)**.
+A yes/no outcome calls for **logistic regression**, which models the
+probability of a whiff.
+
+Questions:
+
+1. Holding velocity, location, count and the matchup constant, does a
+   pitch's ride raise the chance of a whiff?
+2. Is that effect larger when the pitch is thrown high in the zone?
+3. Do the answers hold once each pitcher's and batter's own baseline is
+   accounted for (a mixed-effects model)?
+
+# 1. Packages
+
+```{r packages}
+library(tidyverse)
+library(lme4)   # glmer(): logistic regression with random effects
+library(knitr)
+```
+
+# 2. Load the swing data
+
+`R/03_build_swing_data.R` saved every swing at a regular-season four-seamer
+in 2025 and 2026. To stay consistent with Parts 1 and 2, I keep only swings
+against the same 413 pitcher-seasons (100+ plate appearances ending on a
+four-seamer), and add each pitcher's arm angle from the leaderboard, since
+arm angle isn't in the pitch-by-pitch data.
+
+```{r load}
+swings <- read_csv("../data/processed/ff_swings.csv.gz", show_col_types = FALSE)
+
+sample_pitchers <- bind_rows(
+  read_csv("../data/pitch-arsenal-stats-2025.csv", show_col_types = FALSE) %>%
+    mutate(year = 2025),
+  read_csv("../data/pitch-arsenal-stats-2026.csv", show_col_types = FALSE) %>%
+    mutate(year = 2026)
+) %>%
+  select(player_id, year)
+
+arm_angles <- read_csv("../data/custom-leaderboard-2025-2026.csv",
+                       show_col_types = FALSE) %>%
+  select(player_id, year, arm_angle)
+
+swings <- swings %>%
+  semi_join(sample_pitchers, by = c("player_id", "year")) %>%
+  left_join(arm_angles, by = c("player_id", "year")) %>%
+  filter(!is.na(extension))  # a handful of pitches with no extension recorded
+
+count(swings, year)
+mean(swings$whiff)  # overall whiff rate per swing
+```
+
+# 3. What the raw data shows
+
+Before any model: split swings by where the pitch crossed (in thirds of the
+batter's zone, plus below and above it) and by the pitch's ride (lowest,
+middle and highest third of all four-seamers), and compute the whiff rate
+in each group.
+
+```{r raw-table}
+swings <- swings %>%
+  mutate(
+    height_group = cut(height_in_zone,
+                       breaks = c(-Inf, 0, 1/3, 2/3, 1, 4/3, Inf),
+                       labels = c("Below zone", "Bottom third", "Middle third",
+                                  "Top third", "Just above", "Well above")),
+    ride_group = factor(ntile(ivb, 3), labels = c("Low ride", "Medium ride",
+                                                  "High ride"))
+  )
+
+raw_rates <- swings %>%
+  group_by(height_group, ride_group) %>%
+  summarise(whiff_rate = 100 * mean(whiff), swings = n(), .groups = "drop")
+
+raw_rates %>%
+  select(-swings) %>%
+  pivot_wider(names_from = ride_group, values_from = whiff_rate) %>%
+  mutate(`High minus low` = `High ride` - `Low ride`) %>%
+  kable(digits = 1, caption = "Whiff rate per swing (%) by pitch height and ride")
+```
+
+```{r raw-plot}
+raw_plot <- raw_rates %>%
+  filter(height_group != "Below zone") %>%  # few swings, mostly in the dirt
+  ggplot(aes(x = height_group, y = whiff_rate, color = ride_group,
+             group = ride_group)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_color_manual(values = c("Low ride" = "#9DB4D3", "Medium ride" = "#4A78B0",
+                                "High ride" = "#14213D")) +
+  labs(x = "Where the four-seamer crossed the plate",
+       y = "Whiff rate per swing (%)", color = NULL,
+       title = "Higher pitches and more ride both mean more misses") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+raw_plot
+ggsave("../figures/fig_ride_by_height_swings.png", raw_plot,
+       width = 7, height = 4.2, dpi = 300, bg = "white")
+```
+
+Whiff rate climbs steeply with pitch height, and within most height groups
+high-ride pitches get missed more often. But this table doesn't hold
+anything else constant (velocity, count, the pitcher's arm slot), so the
+models below do that.
+
+# 4. Setting up the logistic regression
+
+The model predicts the **log-odds** of a whiff. Its coefficients are easiest
+to read after exponentiating them into **odds ratios**: an odds ratio of
+1.3 means the odds of a whiff are 30% higher.
+
+To compare predictors on the same footing, the continuous ones are
+**standardized**: each is converted to "standard deviations from the 2025
+average," so every odds ratio means "the effect of a one-SD increase."
+As before, the model is fit on 2025 and tested on 2026, using 2025's
+averages and SDs for both.
+
+Predictors:
+
+* **Pitch traits:** velocity, ride, extension
+* **Location:** height in zone (plus a squared term, since whiff rate rises
+  faster at the top than at the bottom), and distance from the middle of
+  the plate side to side
+* **The pitcher's arm angle** (season average)
+* **Count:** balls and strikes, as categories
+* **Matchup:** same-handed (righty vs. righty, lefty vs. lefty) or not
+
+```{r prepare}
+train <- swings %>% filter(year == 2025)
+test  <- swings %>% filter(year == 2026)
+
+scales_2025 <- train %>%
+  summarise(across(c(velo, ivb, height_in_zone, extension, arm_angle),
+                   list(mean = mean, sd = sd)))
+
+standardize <- function(df) {
+  df %>% mutate(
+    velo_z     = (velo - scales_2025$velo_mean) / scales_2025$velo_sd,
+    ride_z     = (ivb - scales_2025$ivb_mean) / scales_2025$ivb_sd,
+    height_z   = (height_in_zone - scales_2025$height_in_zone_mean) /
+                   scales_2025$height_in_zone_sd,
+    ext_z      = (extension - scales_2025$extension_mean) /
+                   scales_2025$extension_sd,
+    arm_z      = (arm_angle - scales_2025$arm_angle_mean) /
+                   scales_2025$arm_angle_sd,
+    side       = abs(plate_x),               # feet from the middle of the plate
+    same_side  = as.integer(p_throws == stand),
+    strikes    = factor(strikes),
+    balls      = factor(balls)
+  )
+}
+
+train <- standardize(train)
+test  <- standardize(test)
+
+# One SD of each, in real units
+scales_2025 %>% select(ends_with("_sd")) %>% kable(digits = 2)
+```
+
+# 5. Logistic regression
+
+First a standard logistic regression, without and then with the ride ×
+height interaction.
+
+```{r glm}
+main_formula <- whiff ~ velo_z + ride_z + height_z + I(height_z^2) + ext_z +
+  arm_z + side + strikes + balls + same_side
+
+glm_main        <- glm(main_formula, family = binomial, data = train)
+glm_interaction <- update(glm_main, . ~ . + ride_z:height_z)
+```
+
+## Testing the interaction
+
+A **likelihood ratio test** plays the role the partial F-test played in
+linear regression: does adding the interaction improve the fit by more than
+chance?
+
+```{r lrt}
+anova(glm_main, glm_interaction, test = "Chisq")
+```
+
+The interaction is clearly significant. Its sign is the surprising part:
+
+```{r glm-coefs}
+odds_ratio_table <- function(estimates, std_errors, caption) {
+  tibble(Term = names(estimates),
+         `Odds ratio` = exp(estimates),
+         `95% CI low`  = exp(estimates - 1.96 * std_errors),
+         `95% CI high` = exp(estimates + 1.96 * std_errors),
+         `p-value` = 2 * pnorm(-abs(estimates / std_errors))) %>%
+    filter(Term != "(Intercept)") %>%
+    kable(digits = 3, caption = caption)
+}
+
+odds_ratio_table(coef(glm_interaction),
+                 sqrt(diag(vcov(glm_interaction))),
+                 "Logistic regression odds ratios (per 1 SD for standardized terms)")
+```
+
+The ride × height odds ratio is slightly *below* 1, which on its face says
+ride matters a little *less* on high pitches. Section 7 shows why that is
+not the whole story.
+
+# 6. Mixed-effects logistic regression
+
+Each pitcher appears in the data hundreds of times, and so does each batter.
+Their pitches aren't independent: some pitchers have deception the model's
+variables don't capture, and some batters simply miss more. A **mixed-effects
+model** gives every pitcher and every batter their own baseline whiff
+tendency (a *random intercept*), so the pitch-trait effects are estimated
+after accounting for who was on the mound and at the plate.
+
+```{r mixed}
+mixed_model <- glmer(
+  whiff ~ velo_z + ride_z * height_z + I(height_z^2) + ext_z + arm_z + side +
+    strikes + balls + same_side + (1 | player_id) + (1 | batter),
+  family = binomial, data = train,
+  nAGQ = 0,  # fast approximation, standard for large data sets
+  control = glmerControl(optimizer = "nloptwrap")
+)
+
+odds_ratio_table(fixef(mixed_model),
+                 sqrt(diag(as.matrix(vcov(mixed_model)))),
+                 "Mixed-effects odds ratios (per 1 SD for standardized terms)")
+
+VarCorr(mixed_model)
+```
+
+The conclusions match the standard model: velocity, ride and pitch height
+all raise the chance of a whiff, a higher arm slot lowers it (the Part 1
+finding, now at the pitch level), and the ride × height interaction is
+again slightly below 1. Ride's effect is larger here: once each pitcher's
+baseline is set aside, the comparison is closer to "the same kind of pitcher
+with more ride."
+
+The batter and pitcher standard deviations (on the log-odds scale) are
+large, confirming that who is pitching and who is hitting matter a lot.
+
+# 7. What the interaction means in whiff percentage
+
+Odds ratios multiply the *odds* of a whiff. But the starting odds are very
+different at different heights: a pitch at the bottom of the zone gets
+missed less than 10% of the time, one just above the zone 35% or more. The
+same multiplicative boost therefore adds far more percentage points up high.
+
+To see the effect in plain terms, predict the whiff probability for a
+low-ride pitch (1 SD below average, about 13 inches) and a high-ride pitch
+(1 SD above, about 19 inches) at several heights, with everything else at
+typical values.
+
+```{r predicted}
+# A "typical" swing: average velocity, extension and arm slot, 0.4 ft off the
+# middle of the plate, a 1-1 count, opposite-handed matchup.
+make_grid <- function(heights) {
+  expand_grid(ride_z = c(-1, 1), height_in_zone = heights) %>%
+    mutate(height_z = (height_in_zone - scales_2025$height_in_zone_mean) /
+             scales_2025$height_in_zone_sd,
+           velo_z = 0, ext_z = 0, arm_z = 0, side = 0.4, same_side = 0,
+           strikes = factor("1", levels = levels(train$strikes)),
+           balls = factor("1", levels = levels(train$balls)))
+}
+
+add_predictions <- function(grid) {
+  grid %>% mutate(
+    logistic = predict(glm_interaction, grid, type = "response"),
+    mixed    = predict(mixed_model, grid, type = "response",
+                       re.form = NA)  # a typical pitcher and batter
+  )
+}
+
+# Middle of the bottom, middle and top thirds of the zone, and just above it
+add_predictions(make_grid(c(1/6, 1/2, 5/6, 7/6))) %>%
+  mutate(ride = if_else(ride_z > 0, "High", "Low")) %>%
+  select(height_in_zone, ride, logistic, mixed) %>%
+  pivot_wider(names_from = ride, values_from = c(logistic, mixed)) %>%
+  transmute(`Height in zone` = c("Bottom third", "Middle third", "Top third",
+                                 "Just above zone"),
+            `Low ride, mixed (%)`  = 100 * mixed_Low,
+            `High ride, mixed (%)` = 100 * mixed_High,
+            `Ride gain, mixed (pts)` = 100 * (mixed_High - mixed_Low),
+            `Ride gain, logistic (pts)` = 100 * (logistic_High - logistic_Low)) %>%
+  kable(digits = 1,
+        caption = "Predicted whiff chance for high vs. low ride, by height")
+
+prediction_grid <- add_predictions(make_grid(seq(0, 1.33, by = 0.01)))
+```
+
+```{r predicted-plot}
+predicted_plot <- prediction_grid %>%
+  mutate(ride = if_else(ride_z > 0, "High ride (+1 SD)", "Low ride (-1 SD)")) %>%
+  ggplot(aes(x = height_in_zone, y = 100 * mixed, color = ride)) +
+  geom_vline(xintercept = c(0, 1), linetype = "dotted", color = "grey50") +
+  geom_line(linewidth = 1.2) +
+  scale_color_manual(values = c("High ride (+1 SD)" = "#14213D",
+                                "Low ride (-1 SD)" = "#9DB4D3")) +
+  annotate("text", x = 0.5, y = 2, label = "strike zone", color = "grey40") +
+  labs(x = "Height in the batter's zone (0 = bottom, 1 = top)",
+       y = "Predicted whiff chance (%)", color = NULL,
+       title = "Ride's payoff grows as the fastball climbs") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+predicted_plot
+ggsave("../figures/fig_predicted_ride_height.png", predicted_plot,
+       width = 7, height = 4.2, dpi = 300, bg = "white")
+```
+
+So the answer depends on the scale, and both views are worth stating:
+
+* **In percentage points, ride helps most on high fastballs.** The gap
+  between high- and low-ride pitches widens from the bottom of the zone to
+  just above it. This is what matters on the field, and it supports the
+  approach-angle research.
+* **In relative terms (odds), ride's boost shrinks slightly as the pitch
+  climbs**, because high pitches already get missed so often that there is
+  less room for a multiplier to work.
+
+# 8. Within a pitcher: does a better-riding fastball get more misses?
+
+One more way to separate the pitcher from the pitch: split each pitch's
+ride into the pitcher's season average (between-pitcher differences) and how
+far that pitch is from his own average (pitch-to-pitch variation).
+
+```{r within}
+train_split <- train %>%
+  group_by(player_id) %>%
+  mutate(pitcher_avg_ride_z = (mean(ivb) - scales_2025$ivb_mean) /
+           scales_2025$ivb_sd,
+         ride_vs_own_avg_z = (ivb - mean(ivb)) / scales_2025$ivb_sd) %>%
+  ungroup()
+
+within_model <- glm(whiff ~ velo_z + pitcher_avg_ride_z + ride_vs_own_avg_z +
+                      height_z + I(height_z^2) + ext_z + arm_z + side +
+                      strikes + balls + same_side,
+                    family = binomial, data = train_split)
+
+odds_ratio_table(coef(within_model)[c("pitcher_avg_ride_z", "ride_vs_own_avg_z")],
+                 sqrt(diag(vcov(within_model)))[c("pitcher_avg_ride_z",
+                                                  "ride_vs_own_avg_z")],
+                 "Ride between pitchers vs. within a pitcher")
+
+# Typical pitch-to-pitch spread in ride (inches)
+sd(train_split$ivb - ave(train_split$ivb, train_split$player_id))
+```
+
+Both matter, but the within-pitcher effect is much larger: when a pitcher
+throws a four-seamer with more ride than his own average, it is noticeably
+more likely to be missed. Part of that may reflect pitch quality in the
+moment (a fastball that is "on"), so it shouldn't be read as purely the
+effect of movement, but it shows ride matters for individual pitches, not
+just as a trait of the pitcher.
+
+# 9. Testing on 2026
+
+Two standard checks for a probability model:
+
+* **AUC:** the chance that a randomly chosen whiff gets a higher predicted
+  probability than a randomly chosen contact. 0.5 is a coin flip, 1 is
+  perfect.
+* **Brier score:** the average squared gap between the predicted probability
+  and what happened (0 or 1). Lower is better; the baseline is predicting
+  the 2025 whiff rate for every swing.
+
+```{r test}
+auc <- function(outcome, predicted) {
+  ranks <- rank(predicted)
+  n_whiff <- sum(outcome)
+  n_contact <- length(outcome) - n_whiff
+  (sum(ranks[outcome == 1]) - n_whiff * (n_whiff + 1) / 2) /
+    (n_whiff * n_contact)
+}
+
+test <- test %>%
+  mutate(p_logistic = predict(glm_interaction, test, type = "response"),
+         p_mixed    = predict(mixed_model, test, type = "response",
+                              re.form = NA, allow.new.levels = TRUE))
+
+tibble(
+  Model = c("Logistic regression", "Mixed-effects (typical pitcher and batter)",
+            "Baseline: 2025 whiff rate for every swing"),
+  AUC = c(auc(test$whiff, test$p_logistic), auc(test$whiff, test$p_mixed), 0.5),
+  `Brier score` = c(mean((test$whiff - test$p_logistic)^2),
+                    mean((test$whiff - test$p_mixed)^2),
+                    mean((test$whiff - mean(train$whiff))^2))
+) %>%
+  kable(digits = 3, caption = "2026 performance (models fit on 2025)")
+```
+
+## Calibration: are the probabilities honest?
+
+Group 2026 swings into tenths by predicted probability and compare the
+average prediction with the actual whiff rate in each group. A
+well-calibrated model has the two close together.
+
+```{r calibration}
+test %>%
+  mutate(decile = ntile(p_logistic, 10)) %>%
+  group_by(decile) %>%
+  summarise(`Predicted whiff %` = 100 * mean(p_logistic),
+            `Actual whiff %` = 100 * mean(whiff),
+            Swings = n()) %>%
+  kable(digits = 1, caption = "Calibration on 2026 (logistic regression)")
+```
+
+The model ranks swings well, but its 2026 probabilities run high, by
+1–2 points in most groups and about 8 points in the top tenth. The cause is
+in where the 2026 pitches were thrown:
+
+```{r drift}
+bind_rows(train, test) %>%
+  group_by(year, height_group) %>%
+  summarise(swings = n(), whiff_rate = 100 * mean(whiff), .groups = "drop") %>%
+  pivot_wider(names_from = year, values_from = c(swings, whiff_rate)) %>%
+  kable(digits = 1, caption = "Swings and whiff rate by height, 2025 vs. 2026")
+```
+
+In 2026 far more swings came on four-seamers well above the zone, and
+hitters missed those high pitches less often than in 2025. A model fit on
+2025 expects the 2025 whiff rates up there, so it over-predicts. Possible
+reasons include hitters adjusting to the league-wide shift toward elevated
+fastballs, or a change in how the batter's zone is measured; this data
+can't separate them. Either way, the relationships the model found still
+rank 2026 swings well, but the exact probabilities for very high pitches
+would need recalibrating each season.
+
+# 10. Summary
+
+* **Ride raises the chance of a whiff on individual swings**, even holding
+  velocity, location, count, matchup and arm slot constant.
+* **In percentage points, ride helps most on high fastballs**: the gap
+  between high- and low-ride four-seamers widens as the pitch climbs to the
+  top of the zone and just above it. This is the pitch-level support for the
+  approach-angle idea that Part 2's averages couldn't detect.
+* **In odds, the interaction is slightly negative**: a reminder that
+  "does the effect depend on X?" can have different answers on different
+  scales, so the scale should always be stated.
+* **The Part 1 arm-slot finding holds pitch by pitch**: at the same ride, a
+  higher slot means fewer misses.
+* **The mixed-effects model agrees** with the standard model, and shows that
+  pitcher and batter identity explain a lot of whiff variation.
+* **Out of sample**, the model ranks 2026 swings well above chance (AUC
+  about 0.70), but its probabilities run high for very elevated pitches,
+  because 2026 hitters missed high fastballs less often than 2025 hitters.
+
+# Session info
+
+```{r session-info}
+sessionInfo()
+```

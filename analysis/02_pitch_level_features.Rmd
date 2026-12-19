@@ -166,7 +166,7 @@ height_plot <- ggplot(fastballs, aes(x = height_in_zone, y = whiff_pct)) +
 
 height_plot
 ggsave("../figures/fig_height_vs_whiff.png", height_plot,
-       width = 6.5, height = 4, dpi = 300)
+       width = 6.5, height = 4, dpi = 300, bg = "white")
 ```
 
 # 4. Train / test split and centering

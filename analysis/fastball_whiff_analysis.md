@@ -1,7 +1,7 @@
 What Makes a Four-Seam Fastball Miss Bats?
 ================
 Nate Arterburn
-December 18, 2026
+December 19, 2026
 
 # 1. Packages
 
@@ -940,7 +940,7 @@ pred_plot
 ![](fastball_whiff_analysis_files/figure-gfm/pred-vs-actual-1.png)<!-- -->
 
 ``` r
-ggsave("../figures/fig_pred_vs_actual.png", pred_plot, width = 6, height = 6, dpi = 300)
+ggsave("../figures/fig_pred_vs_actual.png", pred_plot, width = 6, height = 6, dpi = 300, bg = "white")
 ```
 
 ## Figure: ride vs. whiff rate by arm slot
@@ -960,7 +960,7 @@ slot_plot <- fastballs %>%
   labs(x = "Induced vertical break (in)", y = "Whiff rate (%)") +
   theme_minimal()
 
-ggsave("../figures/fig_ride_by_slot.png", slot_plot, width = 7, height = 3.2, dpi = 300)
+ggsave("../figures/fig_ride_by_slot.png", slot_plot, width = 7, height = 3.2, dpi = 300, bg = "white")
 ```
 
 # Session info
