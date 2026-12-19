@@ -1,14 +1,23 @@
 # What Makes a Four-Seam Fastball Miss Bats?
 
-A regression analysis of MLB Statcast data on which physical traits of a four-seam fastball explain how often hitters swing and miss at it.
+An analysis of 1.4 million MLB Statcast pitches on which physical traits of a four-seam fastball explain how often hitters swing and miss at it, built up in three parts: linear regression on pitcher-season leaderboards, pitch-level location and approach-angle features, and logistic and mixed-effects models of individual swings.
 
-**Main finding:** velocity matters most on its own, but among fastballs with the *same* velocity, more ride and a lower arm slot each add whiffs. In this model, a 10° lower arm angle is worth about as much as 3 extra mph.
+**[Try the Fastball Whiff Calculator →](https://natearterburn.github.io/fastball-whiff-model/)** Set a fastball's velocity, ride, arm angle, extension, and location, or load a real pitcher, and see its predicted whiff rate.
+
+## Key findings
+
+- **Shape and slot matter beyond velocity.** At the same velocity, more ride and a lower arm slot each add whiffs; a 10° lower arm angle is worth about as much as 3 extra mph.
+- **Location was the biggest missing piece.** Adding where the pitch crosses the plate raised the explained variation from 36% to 48%, and a fastball thrown about 2 inches higher is worth about 2.3 whiff points.
+- **Ride pays off most up in the zone.** Pitch by pitch, high-ride fastballs gain about 9 whiff points over low-ride ones at the bottom of the zone and about 16 just above it.
+- **The results hold up on a new season.** Every model was fit on 2025 and tested on 2026, including on pitchers it had never seen.
 
 ![Whiff rate vs. induced vertical break within arm-slot groups](figures/fig_ride_by_slot.png)
 
 *Within each arm-slot group, fastballs with more ride get more swings and misses (2025–2026).*
 
-## Question
+## Part 1: The class model
+
+### Question
 
 With average fastball velocity at record highs, teams increasingly develop pitchers around a fastball's *shape*. This project asks:
 
@@ -16,14 +25,14 @@ With average fastball velocity at record highs, teams increasingly develop pitch
 - Does the value of ride depend on velocity or arm slot?
 - Do relationships found in one season hold up in the next?
 
-## Data
+### Data
 
 - **Source:** [Baseball Savant](https://baseballsavant.mlb.com) (MLB Statcast) Pitch Arsenal and Custom leaderboards, 2025 and 2026 regular seasons
 - **Sample:** pitchers with at least 100 plate appearances ending on a four-seam fastball; 413 pitcher-seasons (208 in 2025, 205 in 2026)
 - **Response:** four-seam whiff rate (swings and misses ÷ swings)
 - **Predictors:** velocity, induced vertical break ("ride"), arm-side run, spin rate, arm angle, throwing hand
 
-## Method
+### Method
 
 1. Multiple linear regression fit on 2025, with 2026 held out as a test season
 2. Box-Cox analysis led to modeling the **square root** of whiff rate (the original residuals failed a normality test)
@@ -37,7 +46,7 @@ $$\sqrt{\widehat{\text{Whiff}}} = 4.505 + 0.126\,\text{Velo}_c + 0.118\,\text{IV
 
 where velocity, induced vertical break, and arm angle are centered at their 2025 averages (94.6 mph, 16.1 in, 40.0°). All four predictors have p < 0.003; R² = 0.355.
 
-## Results
+### Results
 
 Converted back to whiff-rate percentage points, starting from an average right-hander's fastball (20.3%):
 
@@ -108,6 +117,7 @@ Full analysis: [`analysis/03_swing_level_model.md`](analysis/03_swing_level_mode
 
 | Path | What it is |
 | --- | --- |
+| [`docs/index.html`](docs/index.html) | The Fastball Whiff Calculator (served by GitHub Pages) |
 | [`analysis/fastball_whiff_analysis.md`](analysis/fastball_whiff_analysis.md) | Part 1: full analysis with code and output (viewable on GitHub) |
 | [`analysis/02_pitch_level_features.md`](analysis/02_pitch_level_features.md) | Part 2: location, extension, and approach angle |
 | [`analysis/03_swing_level_model.md`](analysis/03_swing_level_model.md) | Part 3: swing-level logistic and mixed-effects models |
