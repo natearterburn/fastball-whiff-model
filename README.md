@@ -128,7 +128,7 @@ Full analysis: [`analysis/03_swing_level_model.md`](analysis/03_swing_level_mode
 
 ## About
 
-Originally completed as a final project for STAT 325 (Regression) at Case Western Reserve University, and being extended as a portfolio project.
+Originally completed as a final project for STAT 325 (Data Analysis and Linear Regression Models) at Case Western Reserve University, and being extended as a portfolio project.
 
 **Nate Arterburn**: Data Science and Analytics, Case Western Reserve University
 
