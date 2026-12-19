@@ -14,3 +14,6 @@ analysis/*.log
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Raw pitch-by-pitch data (too big for GitHub; recreate with R/01_download_statcast.R)
+data/raw/
