@@ -108,7 +108,7 @@ Full analysis: [`analysis/03_swing_level_model.md`](analysis/03_swing_level_mode
 - Pitch-level whiff models condition on the batter swinging; they don't model the decision to swing
 - Observational data: associations, not causes
 
-## Next steps
+## Potential Next steps
 
 - Model contact quality allowed, not just whiffs
 - Extend the approach to sliders, using how different each slider is from the pitcher's own fastball
@@ -138,7 +138,7 @@ Full analysis: [`analysis/03_swing_level_model.md`](analysis/03_swing_level_mode
 
 ## About
 
-Originally completed as a final project for STAT 325 (Data Analysis and Linear Regression Models) at Case Western Reserve University, and being extended as a portfolio project.
+Originally completed as a final project for STAT 325 (Data Analysis and Linear Regression Models) at Case Western Reserve University, and later extended as a portfolio project.
 
 **Nate Arterburn**: Data Science and Analytics, Case Western Reserve University
 
